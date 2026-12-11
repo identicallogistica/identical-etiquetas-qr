@@ -5,8 +5,8 @@
 <meta name="color-scheme" content="light"><meta name="theme-color" content="#092c47">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
 <title>Sistema Logístico · Identical</title>
-<link rel="icon" href="./identical.jpg"><link rel="stylesheet" href="./portal.css"><link rel="stylesheet" href="./modulos.css">
-<script type="module" src="./portal.js?v=20261126-qr8"></script>
+<link rel="icon" href="./identical.jpg"><link rel="stylesheet" href="./portal.css?v=20261211"><link rel="stylesheet" href="./modulos.css">
+<script type="module" src="./portal.js?v=20261211-kardex"></script>
 </head>
 <body>
 <main id="login" class="login">
@@ -33,6 +33,10 @@
     <nav id="nav" aria-label="Navegación principal"><div><button data-go="home">Módulos</button><button data-go="kardex">Kardex</button><button data-go="maestra">Data Maestra</button><button data-go="qr">Etiquetas QR</button></div></nav>
   </header>
   <main id="content" class="content" tabindex="-1"></main>
+  <dialog id="kardex-movement" class="portal-movement" aria-labelledby="kardex-movement-title">
+    <header><h2 id="kardex-movement-title">Registrar movimiento</h2><button id="close-kardex-movement" type="button" class="outline" aria-label="Cerrar registro">✕</button></header>
+  </dialog>
+  <div id="kardex-notifications" class="portal-notifications" aria-label="Estado de los movimientos"></div>
   <footer class="footer"><span>Clínica Dental Identical</span><span>Sistema Logístico</span></footer>
 </div>
 <noscript>Activa JavaScript en el navegador para ingresar al sistema logístico.</noscript>
