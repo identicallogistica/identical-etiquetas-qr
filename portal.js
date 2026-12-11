@@ -1,4 +1,5 @@
-import {openModule} from './modulos.js';
+import {openModule} from './modulos.js?v=20261211-kardex';
+import {createInventoryCatalog} from './inventory-catalog.js';
 
 const ENDPOINT = 'https://script.google.com/macros/s/AKfycbwI9V7Ahh3y_fFndJex9BXaszM3mWdNIm4GQwmaFQyhJlmOehzunaiirWsCzHWQnOF9/exec';
 const protocol = 'identical.erp/1';
@@ -27,12 +28,22 @@ let sessionToken='';
 try { sessionToken=sessionStorage.getItem(sessionName)||''; } catch (_) { /* La pestaña puede funcionar en memoria. */ }
 let email='', current=null, renderSeq=0, dispose=()=>{}, controller=null, qrFrame=null;
 const root=qs('#content'), form=qs('#login-form'), message=qs('#login-message');
+const movementDialog=qs('#kardex-movement'), notifications=qs('#kardex-notifications');
+const movementTitles={ingreso:'Registrar ingreso',salida:'Registrar salida',traslado:'Registrar traslado',consumo:'Registrar consumo'};
+const qrVersion='20261211-kardex';
+let catalog=createInventoryCatalog(rpc), modalFrame=null, modalReady=false, modalRoute=null;
+const qrReads=new Map(), toasts=new Map();
 function keepToken(value) {
   sessionToken=value;
   try { if(value) sessionStorage.setItem(sessionName,value); else sessionStorage.removeItem(sessionName); } catch (_) {}
 }
 function endLocal(msg='') {
   renderSeq++;controller?.abort();dispose();dispose=()=>{};qrFrame=null;current=null;email='';keepToken('');
+  if(movementDialog.open)movementDialog.close();
+  modalFrame?.remove();modalFrame=null;modalReady=false;modalRoute=null;
+  catalog=createInventoryCatalog(rpc);qrReads.clear();
+  for(const toast of toasts.values())clearTimeout(toast.timer);
+  toasts.clear();notifications.replaceChildren();
   root.replaceChildren();qs('#app').hidden=true;qs('#login').hidden=false;qs('#user-email').textContent='';message.textContent=msg;
 }
 async function rpc(method,data={}, opts={}) {
@@ -96,30 +107,143 @@ function home(){
     card.append(ico,el('h2','',title),el('p','',desc),label);grid.append(card);
   }root.append(heading,grid);
 }
+function makeQRFrame(options) {
+  const frame=el('iframe','qr-frame');
+  frame.title='Escáner, etiquetas y registro de movimientos';
+  frame.allow='camera; clipboard-write; web-share';frame.setAttribute('allowfullscreen','');
+  const src=new URL('./qr.html',location.href);
+  src.searchParams.set('v',qrVersion);
+  for(const [key,value] of Object.entries(options))if(value)src.searchParams.set(key,value);
+  frame.src=src.href;
+  return frame;
+}
 function makeQR(options){
-  const box=el('div','qr-heading'),head=el('div');head.append(el('h1','','Etiquetas y movimientos QR'));box.append(head);root.append(box);
-  const frame=el('iframe','qr-frame');frame.title='Escáner, etiquetas y registro de movimientos';frame.allow='camera; clipboard-write; web-share';frame.setAttribute('allowfullscreen','');const src=new URL('./qr.html?v=20261126-qr8',location.href);
-  for(const k of ['section','code','warehouse','lot','location','exp'])if(options[k])src.searchParams.set(k,options[k]);qrFrame=frame;frame.src=src.href;root.append(frame);
+  const box=el('div','qr-heading'),head=el('div');
+  head.append(el('h1','','Etiquetas y movimientos QR'));box.append(head);root.append(box);
+  qrFrame=makeQRFrame(options);root.append(qrFrame);
+}
+function warmMovement() {
+  if(!email||modalFrame)return;
+  modalFrame=makeQRFrame({embedded:'movement'});
+  modalFrame.className='portal-movement-frame';
+  movementDialog.append(modalFrame);
+}
+function tellModal() {
+  if(!modalReady||!modalRoute||!movementDialog.open)return;
+  modalFrame.contentWindow.postMessage({type:'identical.erp.movement.open',...modalRoute},location.origin);
+}
+function openMovement(section, options={}) {
+  const title=movementTitles[section];
+  if(!title)return;
+  warmMovement();
+  modalRoute={section,...options,requestId:crypto.randomUUID()};
+  qs('#kardex-movement-title').textContent=title;
+  if(!movementDialog.open)movementDialog.showModal();
+  tellModal();
+}
+qs('#close-kardex-movement').onclick=()=>movementDialog.close();
+movementDialog.addEventListener('close',()=>{
+  if(movementDialog.open)return;
+  modalRoute=null;
+  modalFrame?.contentWindow.postMessage({type:'identical.erp.movement.close'},location.origin);
+});
+function removeToast(id) {
+  const toast=toasts.get(id);
+  if(!toast)return;
+  clearTimeout(toast.timer);toast.node.remove();toasts.delete(id);
+}
+function movementToast(m) {
+  const {operationId:id,phase}=m;
+  if(typeof id!=='string'||!['pending','success','error'].includes(phase))return;
+  removeToast(id);
+  const node=el('div','portal-toast'), body=el('div');
+  node.dataset.phase=phase;
+  const announcement=el('div');
+  announcement.setAttribute('role',phase==='error'?'alert':'status');
+  const title=phase==='pending'?'Registrando…':phase==='success'?'Registro exitoso':'Revisar registro';
+  announcement.append(el('b','',title),el('p','',String(m.message||'').slice(0,500)));
+  body.append(announcement);
+  if(m.action==='label'||m.action==='review'){
+    const action=el('button','',m.action==='label'?'Imprimir o descargar etiqueta':'Revisar formulario');
+    action.type='button';
+    action.onclick=()=>{
+      openMovement(m.section,{operationId:id,action:m.action,code:m.code});
+      if(m.action==='review')removeToast(id);
+    };
+    body.append(action);
+  }
+  const close=el('button','','✕');
+  close.setAttribute('aria-label','Descartar aviso');
+  close.onclick=()=>removeToast(id);
+  node.append(body,close);notifications.append(node);
+  const timer=phase==='success'&&!m.action?setTimeout(()=>removeToast(id),9000):null;
+  toasts.set(id,{node,timer});
 }
 function go(key='home',options={},push=true){
   if(!email)return;if(!['home','kardex','maestra','qr'].includes(key))key='home';
+  if(movementDialog.open)movementDialog.close();
   const gen=++renderSeq;controller?.abort();dispose();dispose=()=>{};qrFrame=null;controller=new AbortController();current=key;root.replaceChildren();
   if(push){const dest=new URL(location.href);dest.search='';dest.hash='';if(key!=='home')dest.searchParams.set('module',key);if(key==='qr')for(const k of ['section','code','warehouse','lot','location','exp'])if(options[k])dest.searchParams.set(k,options[k]);history.pushState(null,'',dest);}
   document.title=({home:'Módulos',maestra:'Data Maestra',kardex:'Kardex',qr:'Etiquetas QR'}[key])+' · Identical';
   document.querySelectorAll('#nav button').forEach(b=>{if(b.dataset.go===key)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   if(key==='home')home();else if(key==='qr')makeQR(options);else {
-    try{const cleanup=openModule(key,{root,rpc,go,signal:controller.signal,onStatus:()=>{}});if(typeof cleanup==='function')dispose=cleanup;else if(cleanup?.catch)cleanup.catch(e=>{if(gen===renderSeq)root.append(el('p','portal-error',e.message));});}
+    try{const cleanup=openModule(key,{root,rpc:inventoryRequest,go,openMovement,warmMovement,signal:controller.signal});if(typeof cleanup==='function')dispose=cleanup;else if(cleanup?.catch)cleanup.catch(e=>{if(gen===renderSeq)root.append(el('p','portal-error',e.message));});}
     catch(e){root.append(el('p','portal-error',e.message));}
   }
   window.scrollTo(0,0);
 }
 const qrMethods=new Set(['qr.options','qr.catalog','qr.status','qr.stock','qr.operations','qr.movement','qr.reconfirm','qr.list','qr.append']);
+function inventoryRequest(method,data={}) {
+  if(method==='kardex.snapshot')return catalog.kardexSnapshot(data);
+  if(method==='qr.catalog')return catalog.qrSnapshot(data);
+  if(method==='qr.options'||method==='qr.status'){
+    const memo=qrReads.get(method);
+    if(memo&&memo.until>Date.now())return memo.promise;
+    const promise=rpc(method,data).catch(error=>{
+      if(qrReads.get(method)?.promise===promise)qrReads.delete(method);
+      throw error;
+    });
+    qrReads.set(method,{promise,until:Date.now()+(method==='qr.options'?60000:8000)});
+    return promise;
+  }
+  if(!method.startsWith('master.')||method==='master.snapshot')return rpc(method,data);
+  return rpc(method,data).then(result=>{
+    if(result?.ok){
+      catalog.invalidate();
+      modalFrame?.contentWindow.postMessage({type:'identical.erp.catalog.changed'},location.origin);
+    }
+    return result;
+  });
+}
 window.addEventListener('message',async e=>{
-  if(!email||!qrFrame||e.origin!==location.origin||e.source!==qrFrame.contentWindow)return;
-  const m=e.data;if(!m||m.type!=='identical.erp.rpc'||!qrMethods.has(m.method)||typeof m.id!=='string'||m.id.length>100)return;
-  const target=e.source;
-  try {const result=await rpc(m.method,m.data||{});if(target===qrFrame?.contentWindow)target.postMessage({type:'identical.erp.result',id:m.id,ok:true,result},location.origin);}
-  catch(error){target.postMessage({type:'identical.erp.result',id:m.id,ok:false,error:error.message},location.origin);}
+  if(!email||e.origin!==location.origin)return;
+  const fromModal=e.source===modalFrame?.contentWindow;
+  if(!fromModal&&e.source!==qrFrame?.contentWindow)return;
+  const m=e.data;
+  if(!m)return;
+  if(m.type==='identical.erp.changed'){window.dispatchEvent(new Event('identical-kardex-change'));return;}
+  if(fromModal&&m.type==='identical.erp.movement.ready'){modalReady=true;tellModal();return;}
+  if(m.type==='identical.erp.movement.notice'){
+    movementToast(m);
+    if(m.phase==='pending'&&m.requestId===modalRoute?.requestId&&movementDialog.open)movementDialog.close();
+    return;
+  }
+  if(fromModal&&m.type==='identical.erp.movement.dismiss'){
+    if(movementDialog.open)movementDialog.close();
+    return;
+  }
+  if(fromModal&&m.type==='identical.erp.movement.label-processed'){
+    removeToast(m.operationId);
+    return;
+  }
+  if(m.type!=='identical.erp.rpc'||!qrMethods.has(m.method)||typeof m.id!=='string'||m.id.length>100)return;
+  const target=e.source,token=sessionToken;
+  try {
+    const result=await inventoryRequest(m.method,m.data||{});
+    if(token===sessionToken&&(target===qrFrame?.contentWindow||target===modalFrame?.contentWindow)){
+      target.postMessage({type:'identical.erp.result',id:m.id,ok:true,result},location.origin);
+    }
+  }catch(error){target.postMessage({type:'identical.erp.result',id:m.id,ok:false,error:error.message},location.origin);}
 });
 qs('#home-brand').onclick=()=>go('home');document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.go));
 window.addEventListener('popstate',()=>{if(email){const route=readRoute();go(route.key,route.options,false);}});
