@@ -5,6 +5,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Identical | Sistema de Etiquetado QR</title>
 <style>
+html[data-erp-movement] body{background:white}
+html[data-erp-movement] .app,
+html[data-erp-movement] .main,
+html[data-erp-movement] .content,
+html[data-erp-movement] #labels>.grid-main{display:block;min-height:0;width:auto;margin:0;padding:0}
+html[data-erp-movement] .sidebar,
+html[data-erp-movement] .topbar,
+html[data-erp-movement] .mobile-header,
+html[data-erp-movement] .mobile-bottom,
+html[data-erp-movement] .quick-grid,
+html[data-erp-movement] #labels>.grid-main>.card>.card-title,
+html[data-erp-movement] #movementMode,
+html[data-erp-movement] label[for=movementMode],
+html[data-erp-movement] #qtyField,
+html[data-erp-movement] #labels .product-box{display:none}
+html[data-erp-movement] .content{padding:16px 22px}
+html[data-erp-movement] #labels .form-grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}
+html[data-erp-movement] #labels>.grid-main>.card{border:0;box-shadow:none;padding:0}
+html[data-erp-movement] .movement-panel{margin-top:13px}
+html[data-erp-movement] .movement-panel .device-note{line-height:1.35}
+html[data-erp-movement] .movement-panel .actions{margin-top:8px}
+html[data-erp-movement] #appNotice{white-space:normal}
+html[data-erp-movement][data-erp-ticket] .content{visibility:hidden}
+.erp-movement-actions{display:flex;align-items:end;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid #dbe6ee}
+.erp-movement-actions>div{flex:1 1 200px}
+.erp-movement-actions>button{flex:none}
+@media(max-width:600px){html[data-erp-movement] .content{padding:10px 12px}.erp-movement-actions>button{width:100%}}
 .editor{margin-top:18px}.editor summary{font-size:14px}.editor .toggle{display:flex;align-items:center;gap:8px;margin:14px 0}.editor input[type=checkbox]{width:auto;flex:none}.field-row{padding:12px 0;border-bottom:1px solid #dae5ef}.field-row .field-name{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700}.field-row .config-fields{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px}.field-row .field-buttons{display:flex;gap:8px;align-items:center;margin-top:8px}.field-row .btn{padding:8px 12px}.editor .template-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.editor-note{font-size:12px;line-height:1.5;color:var(--muted);margin:10px 0}.location-controls .config-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.location-preview{overflow:auto;max-height:740px;display:flex;flex-direction:column;gap:18px;align-items:center;padding:16px;background:#f7fbff;border:1px dashed #a8cbe7;border-radius:12px}.location-frame{flex:none;position:relative}.location-frame>.location-sheet{position:absolute;transform-origin:top left;top:0;left:0}.location-total{font-size:13px;color:var(--navy);line-height:1.5}.location-nav{margin-bottom:14px}
 @media(max-width:860px){.mobile-bottom{grid-template-columns:repeat(5,minmax(0,1fr))}.mobile-bottom button{font-size:11px;padding-left:2px;padding-right:2px}.location-preview{max-height:640px;padding:8px}.editor .template-row{grid-template-columns:1fr}.field-row .field-buttons{flex-wrap:wrap}}
 
@@ -1950,17 +1977,32 @@ function movementFeedbackRender(phase,message){
   if(!dialog.open){if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');document.body.classList.add('movement-feedback-open');}
   document.getElementById(phase==='question'?'movementTicketYes':phase==='quantity'?'movementTicketQuantity':'movementFeedbackTitle').focus();
 }
-function movementFeedbackPending(m){movementTicketState.active={m,result:null,phase:'pending'};movementFeedbackRender('pending');}
+function movementFeedbackPending(m){
+  if(m.modal){window.ErpQr.movementNotice(m,'pending','Solicitud guardada en este equipo. Esperando confirmación de Kardex.');return;}
+  movementTicketState.active={m,result:null,phase:'pending'};movementFeedbackRender('pending');}
 function movementFeedbackProgress(message){const active=movementTicketState.active;if(active&&active.phase==='pending'&&document.getElementById('movementFeedback').open)document.getElementById('movementFeedbackSummary').textContent=message;}
 function movementFeedbackRejected(m,message){const item={m,result:null,phase:'error',message},active=movementTicketState.active;if(active&&active.m.operationId!==m.operationId&&document.getElementById('movementFeedback').open){movementTicketState.queue.push(item);return;}movementTicketState.active=item;movementFeedbackRender('error',message);}
 async function movementOfferTicket(result,m,force=false){
+  if(m.modal&&!force){
+    if(result.kardex==='source_modified')window.ErpQr.movementNotice(m,'error',result.warning||'La fila fue modificada en Sheets.');
+    else window.ErpQr.movementNotice(m,'success',m.code+' · '+m.history.desc,m.modal.offerLabel?'label':'');
+    return;
+  }
   if(!force&&(movementTicketState.offered.has(m.operationId)||await historyRead('meta','ticket:'+m.operationId)))return;
   movementTicketState.offered.add(m.operationId);
   const item={m,result,phase:result.kardex==='source_modified'?'removed':'question'},active=movementTicketState.active;
   if(active&&active.m.operationId!==m.operationId&&document.getElementById('movementFeedback').open){movementTicketState.queue.push(item);return;}
   movementTicketState.active=item;document.getElementById('movementTicketQuantity').value='1';movementFeedbackRender(item.phase);
 }
-async function movementSaveTicketDecision(choice,qty){const active=movementTicketState.active;if(!active||!active.result)return;await historyTransaction(['meta'],'readwrite',tx=>tx.objectStore('meta').put({key:'ticket:'+active.m.operationId,type:'ticket',value:{choice,qty:qty||0,decidedAt:new Date().toISOString()}}));}
+async function movementSaveTicketDecision(choice,qty){
+  const active=movementTicketState.active;if(!active||!active.result)return;
+  await historyTransaction(['meta'],'readwrite',tx=>{
+    const store=tx.objectStore('meta');
+    store.put({key:'ticket:'+active.m.operationId,type:'ticket',value:{choice,qty:qty||0,decidedAt:new Date().toISOString()}});
+    store.delete('movement:ticket:'+active.m.operationId);
+  });
+  if(active.m.modal)window.ErpQr.labelProcessed(active.m.operationId);
+}
 function movementTicketYes(){if(movementTicketState.printing||!movementTicketState.active||movementTicketState.active.phase!=='question')return;movementFeedbackRender('quantity');document.getElementById('movementTicketQuantity').select();}
 function movementTicketBack(){if(!movementTicketState.printing)movementFeedbackRender('question');}
 async function movementTicketNo(){if(movementTicketState.printing||!movementTicketState.active||!movementTicketState.active.result)return;movementFeedbackRender('completed');try{await movementSaveTicketDecision('no');}catch(e){document.getElementById('movementTicketError').textContent='El movimiento está guardado; no se pudo recordar tu elección en este navegador.';}}
@@ -1968,6 +2010,10 @@ function movementFeedbackClose(){
   if(movementTicketState.printing)return;
   const dialog=document.getElementById('movementFeedback');if(dialog.open){if(typeof dialog.close==='function')dialog.close();else dialog.removeAttribute('open');}document.body.classList.remove('movement-feedback-open');movementTicketState.active=null;
   const next=movementTicketState.queue.shift();if(next){movementTicketState.active=next;document.getElementById('movementTicketQuantity').value='1';movementFeedbackRender(next.phase,next.message);}
+  else if(document.documentElement.hasAttribute('data-erp-ticket')){
+    delete document.documentElement.dataset.erpTicket;
+    window.ErpQr.dismissMovement();
+  }
 }
 function movementTicketCount(){const raw=document.getElementById('movementTicketQuantity').value,qty=Number(raw);if(!Number.isSafeInteger(qty)||qty<1||qty>1000)throw Error('Escribe una cantidad entera de 1 a 1000 etiquetas.');return qty;}
 function movementBuildTicket(m,qty){
@@ -2054,28 +2100,44 @@ async function movementReviewPending(id,send){
 function movementShowReceipt(result){const link=document.getElementById('movementReceiptLink');link.hidden=true;document.getElementById('movementResultButton').hidden=false;if(!result.sourceUrl||result.kardex==='source_modified')return;try{const url=new URL(result.sourceUrl);if(url.protocol!=='https:'||url.hostname!=='docs.google.com')return;link.href=url.toString();link.textContent='Ver '+result.source+' · fila '+result.sourceRow+' en Sheets';link.hidden=false;}catch(e){}}
 async function movementApplyResult(result,m){
   if(result.db!==qrHistoryState.db||result.operationId!==m.operationId||result.historyId!==m.history.syncId)throw Error('La confirmación no corresponde al movimiento. Se conserva para comprobarlo.');
-  if(result.rejected){await historyTransaction(['meta'],'readwrite',tx=>{const store=tx.objectStore('meta');store.put({key:'rejected:'+m.operationId,type:'rejected',movement:m,result});store.delete('movement:'+m.operationId);});movementStatus(result.message,'error');movementFeedbackRejected(m,result.message);return false;}
+  if(result.rejected){await historyTransaction(['meta'],'readwrite',tx=>{const store=tx.objectStore('meta');store.put({key:'rejected:'+m.operationId,type:'rejected',movement:m,result});store.delete('movement:'+m.operationId);});if(m.modal)window.ErpQr.movementNotice(m,'error',result.message,'review');else {movementStatus(result.message,'error');movementFeedbackRejected(m,result.message);}return false;}
   if(result.kardex==='pending'){movementStatus(result.warning||'El movimiento está en Sheets. Se está comprobando KARDEX.','pending');return false;}
   if(!['synced','source_modified'].includes(result.kardex))throw Error('Google aún no confirmó KARDEX.');
-  const signature=result.kardex==='source_modified'?'':movementSignatureOf(m);await historyTransaction(['meta'],'readwrite',tx=>{const store=tx.objectStore('meta');store.put({key:'movement:last',type:'receipt',value:{result,movement:m,signature}});store.delete('movement:'+m.operationId);});
+  const signature=result.kardex==='source_modified'?'':movementSignatureOf(m);await historyTransaction(['meta'],'readwrite',tx=>{const store=tx.objectStore('meta');const value={result,movement:m,signature};store.put({key:'movement:last',type:'receipt',value});if(m.modal?.offerLabel&&result.kardex==='synced')store.put({key:'movement:ticket:'+m.operationId,type:'receipt',value});store.delete('movement:'+m.operationId);});
   window.ErpQr.changed();
-  movementState.lastSignature=signature;movementState.lastResult=result;movementState.lastCheckedAt=Date.now();const message=result.warning||'Confirmado: '+result.amount+' '+(m.unit||m.history.um||'unidades')+' en '+result.source+' (fila '+result.sourceRow+') y KARDEX.';movementStatus(message,result.warning?'info':'success');movementShowReceipt(result);notice(message);await movementOfferTicket(result,m);return true;
+  movementState.lastSignature=signature;movementState.lastResult=result;movementState.lastCheckedAt=Date.now();const message=result.warning||'Confirmado: '+result.amount+' '+(m.unit||m.history.um||'unidades')+' en '+result.source+' (fila '+result.sourceRow+') y KARDEX.';if(!m.modal){movementStatus(message,result.warning?'info':'success');notice(message);}movementShowReceipt(result);await movementOfferTicket(result,m);return true;
 }
 async function movementSyncPending(){
-  if(movementState.busy||!qrHistoryState.storage||!qrHistoryState.ready)return false;movementState.busy=true;let confirmed=false;
+  // Una pestaña o iframe envía la cola a la vez. Los IDs persistentes siguen protegiendo los reintentos.
+  if(navigator.locks)return navigator.locks.request('identical-kardex-movements',{ifAvailable:true},lock=>lock?movementSyncPendingLocked():false);
+  return movementSyncPendingLocked();
+}
+async function movementSyncPendingLocked(){
+  if(movementState.busy||!qrHistoryState.storage||!qrHistoryState.ready)return false;
+  movementState.busy=true;
+  let confirmed=false, queued=[];
   try{
-    const queued=(await movementRefreshQueue()).slice(0,50);if(!queued.length)return true;
+    queued=(await movementRefreshQueue()).slice(0,50);if(!queued.length)return true;
     movementStatus('Comprobando '+queued.length+' movimiento'+(queued.length===1?'':'s')+' pendiente'+(queued.length===1?'':'s')+' con Google…','pending');
     const status=await historySend('operations',{operations:queued.map(r=>r.value.operationId)});if(status.db!==qrHistoryState.db||!Array.isArray(status.operations))throw Error('No se pudo comprobar la confirmación.');const known=new Map(status.operations.map(r=>[r.operationId,r]));if(queued.some(r=>!known.has(r.value.operationId)))throw Error('La comprobación llegó incompleta. Se conserva cada pendiente.');
     for(const row of queued){const m=row.value,existing=known.get(m.operationId);
       if(existing&&existing.found&&existing.result.kardex!=='pending'){confirmed=await movementApplyResult(existing.result,m)||confirmed;await movementRefreshQueue();continue;}
       if(existing&&existing.found&&Date.now()-Date.parse(existing.result.savedAt)<180000){movementStatus('Guardado en '+existing.result.source+'. Google está actualizando KARDEX; la confirmación llegará automáticamente.','pending');continue;}
       if(!existing.found&&m.connectionVersion!==2&&!m.pendingReviewed){m.reviewRequired=true;await movementPersist(m);movementStatus('Hay pendientes anteriores para revisar. No se reenviarán hasta que confirmes si ya los registraste desde otro celular.','info');continue;}
-      movementStatus('Guardando en '+(m.mode==='ingreso'?'INGRESOS':'SALIDA')+' y actualizando KARDEX…','pending');const result=await historySend('movement',{movement:m});confirmed=await movementApplyResult(result,m)||confirmed;await movementRefreshQueue();
+      movementStatus('Guardando en '+(m.mode==='ingreso'?'INGRESOS':'SALIDA')+' y actualizando KARDEX…','pending');const {modal,...movement}=m;const result=await historySend('movement',{movement});confirmed=await movementApplyResult(result,m)||confirmed;await movementRefreshQueue();
     }
     if(confirmed)await historyLoadPage(false).catch(e=>historyStatus(e.message));return confirmed;
   }catch(e){movementStatus('Se comprobará automáticamente: '+e.message+' El movimiento conserva su ID para evitar duplicados.','pending');return false;}
-  finally{movementState.busy=false;await movementRefreshQueue().catch(()=>{});clearTimeout(movementState.timer);if(movementState.queue.some(r=>!r.value.reviewRequired))movementState.timer=setTimeout(()=>movementSyncPending(),15000);}
+  finally{
+    movementState.busy=false;
+    await movementRefreshQueue().catch(()=>{});
+    clearTimeout(movementState.timer);
+    const pending=movementState.queue.filter(r=>!r.value.reviewRequired);
+    if(pending.length){
+      const checked=new Set(queued.map(r=>r.value.operationId));
+      movementState.timer=setTimeout(movementSyncPending,pending.some(r=>!checked.has(r.value.operationId))?0:15000);
+    }
+  }
 }
 async function registerMovement(){
   if(movementState.queuing)return false;if(movementMode()==='etiqueta')return saveLabelHistoryOnly();
@@ -2083,6 +2145,11 @@ async function registerMovement(){
     if(!document.getElementById('expiryField').validity.valid)throw Error('Revisa el vencimiento.');if(!qrHistoryState.ready)connectQrHistory();movementState.queuing=true;movementFormChanged();
     await qrHistoryReady;if(!qrHistoryState.storage)throw Error('El navegador no permite conservar el registro. Usa Chrome o Safari en modo normal.');
     const snapshot=movementHistorySnapshot(data);data.connectionVersion=2;data.printSettings=movementPrintSettings();data.operationId=crypto.randomUUID();data.history=HistoryCore.record(snapshot,'qr-'+crypto.randomUUID(),qrHistoryState.deviceId,'pagina','MOVIMIENTO_'+data.mode.toUpperCase());data.history.source='pagina';data.history.action='MOVIMIENTO_'+data.mode.toUpperCase();
+    if(window.ErpQr.embedded){
+      const choice=document.getElementById('erpLabelChoice');
+      if(!choice.value){choice.focus();throw Error('Indica si necesitas una etiqueta para este movimiento.');}
+      data.modal={requestId:embeddedMovementRequest,offerLabel:choice.value==='yes'};
+    }
     await movementPersist(data);await movementRefreshQueue();document.getElementById('movementReceiptLink').hidden=true;movementFeedbackPending(data);movementStatus(qrHistoryState.ready?'Enviando el movimiento a Google…':'El movimiento se conserva en este equipo y se enviará al conectar con Google.','pending');movementSyncPending();return true;
   }catch(e){movementStatus(e.message,'error');notice(e.message);return false;}finally{movementState.queuing=false;movementFormChanged();}
 }
@@ -2301,8 +2368,8 @@ function initializeStockContext(){
   document.getElementById('inventoryStockClose').addEventListener('click',()=>document.getElementById('inventoryStockDialog').close());
   document.getElementById('inventoryStockRefresh').addEventListener('click',inventoryStockRefresh);
   document.getElementById('inventoryStockWarehouse').addEventListener('change',inventoryStockRender);document.getElementById('inventoryStockOnlyLot').addEventListener('change',inventoryStockRender);
-  window.addEventListener('identical-google-ready',()=>{movementOriginSchedule(true);if(document.getElementById('inventoryStockDialog').open)inventoryStockRefresh();});
-  window.addEventListener('focus',()=>{movementOriginSchedule(true);if(document.getElementById('inventoryStockDialog').open)inventoryStockRefresh();});
+  window.addEventListener('identical-google-ready',()=>{movementOriginSchedule(!window.ErpQr.embedded);if(document.getElementById('inventoryStockDialog').open)inventoryStockRefresh();});
+  window.addEventListener('focus',()=>{movementOriginSchedule(!window.ErpQr.embedded);if(document.getElementById('inventoryStockDialog').open)inventoryStockRefresh();});
 }
 const stockOriginalChangeMode=changeMovementMode;changeMovementMode=function(){const result=stockOriginalChangeMode();movementOriginSchedule();return result;};
 const stockOriginalFormChanged=movementFormChanged;movementFormChanged=function(){const result=stockOriginalFormChanged();if(['salida','traslado','consumo'].includes(movementMode())&&(originStockState.loading||originStockState.selectingLot))document.getElementById('registerMovementButton').disabled=true;return result;};
@@ -2320,8 +2387,117 @@ InventoryHttp.connect();
 </script>
 <section id="erp-qr-gate" aria-label="Acceso a Kardex"><p role="status">Conectando con Kardex…</p><button type="button" hidden>Reintentar conexión</button></section>
 <script type="application/identical-deferred">
-function activateErpQrRoute() {
-  const route = window.ErpQr.route;
+let embeddedMovementRequest='';
+const embeddedModes=['ingreso','salida','traslado','consumo'];
+function activateErpMovementDialog(){
+  document.documentElement.dataset.erpMovement='';
+  const panel=document.querySelector('.movement-panel'), footer=document.createElement('div');
+  footer.className='erp-movement-actions';
+  footer.innerHTML='<div><label for="erpLabelChoice">¿Necesitas etiqueta?</label><select id="erpLabelChoice"><option value="">Elige una opción</option><option value="no">No, solo registrar</option><option value="yes">Sí, imprimir o descargar</option></select></div>';
+  footer.append(document.getElementById('registerMovementButton'));
+  panel.append(footer);
+
+  const grid=document.querySelector('#labels>.grid-main'), formats=document.createElement('details');
+  formats.className='config-panel';
+  const summary=document.createElement('summary');summary.textContent='Formato y vista previa de la etiqueta';
+  formats.append(summary,grid.lastElementChild);grid.firstElementChild.append(formats);
+  const labelFields=document.getElementById('qtyField').closest('.qty-wrap')?.parentElement;
+  if(labelFields)labelFields.hidden=true;
+  activateErpQrRoute(true);
+  window.ErpQr.readyMovement();
+}
+function embeddedMovementOptions(route) {
+  if(Array.isArray(route.warehouses)&&route.warehouses.length)movementApplyWarehouses(route.warehouses);
+  const warehouse=document.getElementById(route.section==='ingreso'?'movementDestination':'movementOrigin');
+  const option=[...warehouse.options].find(o=>InventoryStockCore.warehouse(o.value)===InventoryStockCore.warehouse(route.warehouse));
+  if(option&&route.warehouse)warehouse.value=option.value;
+  movementEnsureDifferentSites();
+}
+function embeddedUseStock(route) {
+  const stock=route.stock, query=movementOriginQuery();
+  const age=Date.now()-Date.parse(stock?.asOf);
+  if(!query||stock?.code!==query.code||!Number.isFinite(age)||age>30000||
+    !Array.isArray(stock.lots)||!stock.lots.length||
+    !stock.lots.every(lot=>Array.isArray(lot.references)))return false;
+  clearTimeout(originStockState.timer);
+  originStockState.sequence++;
+  originStockState.data=stock;
+  originStockState.loading=false;
+  movementRenderOrigin(stock,query);
+  return true;
+}
+async function openErpMovementDialog(route){
+  if(!embeddedModes.includes(route.section))return;
+  embeddedMovementRequest=route.requestId;
+  const dialog=document.getElementById('movementFeedback');
+  if(dialog.open){dialog.close();document.body.classList.remove('movement-feedback-open');movementTicketState.active=null;}
+  delete document.documentElement.dataset.erpTicket;
+  const field=id=>document.getElementById(id);
+  originStockState.dirty.clear();
+  originStockState.autoLot=null;
+  selectedProduct=null;
+  for(const id of [...movementInputs,'lotField','expiryField','searchInput','erpLabelChoice'])field(id).value='';
+  field('results').replaceChildren();
+  field('movementMode').value=route.section;
+  changeMovementMode();
+  embeddedMovementOptions(route);
+  showSelected();notice('');movementStatus('');
+  const item=products.find(p=>norm(p.code)===norm(route.code||''));
+  if(item)selectProduct(item);
+  else if(route.code){
+    field('searchInput').value=route.code;searchProducts();
+  }
+  if(route.lot)field('lotField').value=route.lot;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(route.exp||''))field('expiryField').value=route.exp;
+  movementOriginSchedule();
+  embeddedUseStock(route);
+  if(route.location){field('movementLocation').value=route.location;originStockState.dirty.add('movementLocation');}
+  if(route.operationId&&route.action==='label'){
+    const saved=await historyRead('meta','movement:ticket:'+route.operationId);
+    if(embeddedMovementRequest!==route.requestId)return;
+    if(saved){
+      document.documentElement.dataset.erpTicket='';
+      await movementOfferTicket(saved.value.result,saved.value.movement,true);
+      return;
+    }
+    movementStatus('La etiqueta de este movimiento ya está procesada.','info');
+  }else if(route.operationId&&route.action==='review'){
+    const saved=await historyRead('meta','rejected:'+route.operationId);
+    if(embeddedMovementRequest!==route.requestId)return;
+    if(saved){
+      const m=saved.movement;
+      for(const [id,key] of Object.entries({movementAmount:'amount',lotField:'lot',expiryField:'exp',
+        movementOrigin:'origin',movementDestination:'destination',movementUnit:'unit',movementResponsible:'responsible',
+        movementLocation:'location',movementDestinationLocation:'destinationLocation',movementCondition:'condition',
+        movementTemperature:'temperature',movementProvider:'provider',movementPurchase:'purchase',
+        movementManufacturer:'manufacturer',movementBrand:'brand',movementPack:'pack',movementDocument:'document'}))field(id).value=m[key]??'';
+      field('erpLabelChoice').value=m.modal.offerLabel?'yes':'no';
+      movementOriginSchedule();
+      for(const id of originStockFields){
+        const key={movementLocation:'location',movementPack:'pack',movementDocument:'document',movementUnit:'unit'}[id];
+        if(m[key]){field(id).value=m[key];originStockState.dirty.add(id);}
+      }
+      movementStatus(saved.result.message,'error');
+    }
+  }
+  if(!selectedProduct&&route.code){
+    const original=applySharedProducts;
+    applySharedProducts=function(items,data){
+      const result=original(items,data);
+      applySharedProducts=original;
+      if(embeddedMovementRequest===route.requestId&&field('searchInput').value===route.code){
+        const product=products.find(p=>norm(p.code)===norm(route.code));
+        if(product){selectProduct(product);embeddedUseStock(route);}
+      }
+      return result;
+    };
+  }
+  movementFormChanged();updatePreview();
+  if(selectedProduct)field('movementAmount').focus();
+  else field('searchInput').focus();
+}
+function activateErpQrRoute(embedded=false) {
+  const route = embedded ? {section:'ingreso'} : window.ErpQr.route;
   const movement = ['ingreso', 'salida', 'consumo', 'traslado'].includes(route.section);
   openPage(movement || route.section === 'stock' ? 'labels' : route.section);
   if (movement) {
@@ -2341,7 +2517,7 @@ function activateErpQrRoute() {
     field.value = selected.value;
     initialWarehouse = '';
     movementEnsureDifferentSites();
-    movementOriginSchedule(true);
+    movementOriginSchedule(!embedded);
   }
   async function loadOptions() {
     if (loaded || loadingOptions || modeField.value === 'etiqueta') return;
@@ -2433,6 +2609,7 @@ function activateErpQrRoute() {
   const pending = new Map();
   const sections = new Set(['labels', 'locations', 'scan', 'history', 'base', 'ingreso', 'salida', 'consumo', 'traslado', 'stock']);
   const params = new URLSearchParams(location.search);
+  const embedded=params.get('embedded')==='movement';
   const route = {section: sections.has(params.get('section')) ? params.get('section') : 'labels'};
   for (const key of ['code', 'lot', 'exp', 'location', 'warehouse']) {
     const value = (params.get(key) || '').trim();
@@ -2463,7 +2640,22 @@ function activateErpQrRoute() {
   window.addEventListener('message', event => {
     if (event.source !== parent || event.origin !== origin) return;
     const message = event.data;
-    if (!message || message.type !== 'identical.erp.result' || !pending.has(message.id)) return;
+    if(!message)return;
+    if(embedded&&document.documentElement.dataset.erpReady==='1'){
+      if(message.type==='identical.erp.movement.open'){
+        openErpMovementDialog(message).catch(error=>movementStatus(error.message,'error'));
+        return;
+      }
+      if(message.type==='identical.erp.movement.close'){
+        embeddedMovementRequest='';
+        const feedback=document.getElementById('movementFeedback');
+        if(feedback.open&&!movementTicketState.printing)movementFeedbackClose();
+        stopCamera();
+        return;
+      }
+      if(message.type==='identical.erp.catalog.changed'){refreshSharedBase(true);return;}
+    }
+    if(message.type !== 'identical.erp.result' || !pending.has(message.id)) return;
     const wait = pending.get(message.id);
     clearTimeout(wait.timeout);
     pending.delete(message.id);
@@ -2477,7 +2669,15 @@ function activateErpQrRoute() {
   });
 
   function changed() { parent.postMessage({type: 'identical.erp.changed'}, origin); }
-  Object.defineProperty(window, 'ErpQr', {value: Object.freeze({request, changed, route: Object.freeze(route)})});
+  const post=message=>parent.postMessage(message,origin);
+  function movementNotice(m,phase,message,action=''){
+    post({type:'identical.erp.movement.notice',phase,message,action,operationId:m.operationId,
+      requestId:m.modal?.requestId,section:m.mode,code:m.code});
+  }
+  const readyMovement=()=>post({type:'identical.erp.movement.ready'});
+  const dismissMovement=()=>post({type:'identical.erp.movement.dismiss'});
+  const labelProcessed=operationId=>post({type:'identical.erp.movement.label-processed',operationId});
+  Object.defineProperty(window,'ErpQr',{value:Object.freeze({request,changed,embedded,movementNotice,readyMovement,dismissMovement,labelProcessed,route:Object.freeze(route)})});
 
   async function start() {
     const gate = document.getElementById('erp-qr-gate');
@@ -2501,7 +2701,7 @@ function activateErpQrRoute() {
       script.textContent = original.textContent;
       original.replaceWith(script);
     }
-    activateErpQrRoute();
+    if(embedded)activateErpMovementDialog();else activateErpQrRoute();
   }
   start();
 })();
