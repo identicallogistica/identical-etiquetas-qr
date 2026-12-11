@@ -376,6 +376,17 @@ export function openModule(key, ctx) {
     }
   }
   function qr(section, params = {}) {
+    if (!master && ['ingreso', 'salida', 'traslado', 'consumo'].includes(section)) {
+      const index = s.data && kardexIndex(s.data);
+      const code = clean(params.code);
+      const detail = clean(s.selectedDetail?.code || s.selectedDetail?.product?.code) === code ? s.selectedDetail : null;
+      const options = s.data?.warehouses || [];
+      const lots = detail?.lots || index?.byCodeLots.get(code) || [];
+      ctx.openMovement(section, {...params, product: index?.products.get(code), warehouses: options,
+        stock: code ? {code: params.code, lots, warehouses: detail?.warehouses || index?.byCodeStock.get(code) || [],
+          pending: detail?.pending, asOf: detail?.asOf || s.data?.asOf || new Date(s.lastSuccess).toISOString()} : null});
+      return;
+    }
     ctx.go('qr', {
       section,
       ...params
@@ -405,9 +416,12 @@ export function openModule(key, ctx) {
       s.lastSuccess = Date.now();
       s.error = '';
       if (master && !data.sections.some(a => a.key === s.area)) s.area = data.sections[0]?.key || 'productos';
-      if (!master && s.selectedDetail) {
-        s.selectedDetail = null;
-        s.searchError = '';
+      if (!master) {
+        ctx.warmMovement?.();
+        // La consulta detallada solo se mantiene si el snapshot no trae existencias.
+        const code = clean(s.item);
+        if (s.selectedDetail && (data.stock?.some(row => clean(row.code) === code) ||
+            data.lots?.some(row => clean(row.code) === code))) s.selectedDetail = null;
       }
       ctx.onStatus?.('Sincronizado');
     } catch (e) {
@@ -511,12 +525,15 @@ export function openModule(key, ctx) {
   const timer = setInterval(() => {
     if (document.visibilityState === 'visible') refresh();
   }, 60000);
+  const onMovement = () => refresh(true);
   document.addEventListener('visibilitychange', onVisible);
+  if (!master) window.addEventListener('identical-kardex-change', onMovement);
   const stop = () => {
     if (s.closed) return;
     s.closed = true;
     clearInterval(timer);
     document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('identical-kardex-change', onMovement);
     ctx.signal?.removeEventListener('abort', stop);
     closeDialog(true);
   };
@@ -541,7 +558,8 @@ function kardexIndex(data) {
     if (k && !products.has(k)) products.set(k, {
       code: row.code,
       description: row.description,
-      unit: row.unit
+      unit: row.unit,
+      type: row.type
     });
   }
   const group = (map, row) => {
@@ -682,7 +700,7 @@ function quickPanel(c, index) {
     tokens = words(q);
   const matches = tokens.length ? index.lookup.filter(item => tokens.every(t => item.text.includes(t))).map(i => i.p) : [];
   const exact = index.products.get(q);
-  const found = s.selectedDetail?.product || index.products.get(clean(s.item)) || exact;
+  const found = index.products.get(clean(s.item)) || exact || s.selectedDetail?.product;
   function queryChange(value) {
     s.lookupId++;
     c.interact({
