@@ -5,8 +5,8 @@
 <meta name="color-scheme" content="light"><meta name="theme-color" content="#092c47">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
 <title>Sistema Logístico · Identical</title>
-<link rel="icon" href="./identical.jpg"><link rel="stylesheet" href="./portal.css?v=20261211"><link rel="stylesheet" href="./modulos.css">
-<script type="module" src="./portal.js?v=20261211-kardex"></script>
+<link rel="icon" href="./identical.jpg"><link rel="stylesheet" href="./portal.css?v=20261211-catalogo"><link rel="stylesheet" href="./modulos.css">
+<script type="module" src="./portal.js?v=20261211-catalogo"></script>
 </head>
 <body>
 <main id="login" class="login">
@@ -28,13 +28,15 @@
   <header class="header">
     <div class="header-inner">
       <button type="button" id="home-brand" class="brand-bar" aria-label="Ir a módulos"><img src="./identical.jpg" alt="Identical"><span>Logística</span></button>
-      <div class="header-tools"><span id="user-email"></span><button type="button" id="logout" class="outline"><span data-icon="exit"></span>Cerrar sesión</button></div>
+      <div class="header-tools"><span id="user-email"></span><button id="portal-refresh" type="button" class="outline">Actualizar</button><button type="button" id="logout" class="outline"><span data-icon="exit"></span>Cerrar sesión</button></div>
     </div>
     <nav id="nav" aria-label="Navegación principal"><div><button data-go="home">Módulos</button><button data-go="kardex">Kardex</button><button data-go="maestra">Data Maestra</button><button data-go="qr">Etiquetas QR</button></div></nav>
   </header>
+  <p id="portal-refresh-status" class="portal-refresh-status" role="status" hidden></p>
   <main id="content" class="content" tabindex="-1"></main>
   <dialog id="kardex-movement" class="portal-movement" aria-labelledby="kardex-movement-title">
-    <header><h2 id="kardex-movement-title">Registrar movimiento</h2><button id="close-kardex-movement" type="button" class="outline" aria-label="Cerrar registro">✕</button></header>
+    <header><h2 id="kardex-movement-title">Registrar movimiento</h2><div class="portal-movement-actions"><button id="movement-refresh" type="button" class="outline">Actualizar</button><button id="close-kardex-movement" type="button" class="outline" aria-label="Cerrar registro">✕</button></div></header>
+    <p id="movement-refresh-status" class="portal-refresh-status" role="status" hidden></p>
   </dialog>
   <div id="kardex-notifications" class="portal-notifications" aria-label="Estado de los movimientos"></div>
   <footer class="footer"><span>Clínica Dental Identical</span><span>Sistema Logístico</span></footer>

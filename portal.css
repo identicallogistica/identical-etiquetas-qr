@@ -30,3 +30,8 @@
 .portal-toast button{color:var(--navy);background:transparent;border:0;padding:4px;font-weight:650}
 .portal-toast div>button{padding:4px 0 0;text-decoration:underline}
 @media(max-width:600px){.portal-movement{width:calc(100% - 14px);max-height:calc(100dvh - 14px);border-radius:12px}.portal-movement>header{padding:10px 14px}.portal-movement h2{font-size:18px}.portal-movement iframe{height:calc(100dvh - 69px)}}
+
+.portal-refresh-status{width:min(100% - 30px,1480px);margin:10px auto 0;color:var(--muted);font-size:13px;text-align:right}
+.portal-movement .portal-refresh-status{margin:6px 0;padding:0 18px;width:100%}
+.portal-movement-actions{display:flex;align-items:center;gap:8px;flex:none}
+@media(max-width:420px){.header-tools{gap:4px}.header-tools .outline{padding-inline:5px}.brand-bar{gap:6px}.brand-bar span{padding-left:6px}}

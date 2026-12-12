@@ -1,13 +1,18 @@
 const codeKey = value => String(value ?? '').trim().toUpperCase();
 
-export function createInventoryCatalog(request) {
-  let master, source, pendingMaster, pendingSource, lastMasterAttempt = 0, lastSourceRead = 0;
+export function createInventoryCatalog(request, onProducts = () => {}) {
+  let master, fromKardex = new Map(), source, pendingMaster, pendingSource;
+  let lastMasterRead = 0, lastSourceRead = 0, masterRequest = 0;
 
-  function freshMaster() {
-    if (pendingMaster) return pendingMaster;
-    if (Date.now() - lastMasterAttempt < 15000) return Promise.resolve(master);
-    lastMasterAttempt = Date.now();
-    pendingMaster = request('master.snapshot', {}).then(data => {
+  function currentProducts() {
+    return [...new Map([...fromKardex, ...(master || [])]).values()];
+  }
+
+  function masterSnapshot(force = false) {
+    if (pendingMaster && (!force || pendingMaster.force)) return pendingMaster.promise;
+    if (!force && lastMasterRead && Date.now() - lastMasterRead.at < 15000) return Promise.resolve(lastMasterRead.data);
+    const sequence = ++masterRequest;
+    const promise = request('master.snapshot', force ? {refresh:true} : {}).then(data => {
       const rows = data?.sections?.find(section => section.key === 'productos')?.rows;
       if (!Array.isArray(rows) || !rows.length) throw Error('Data Maestra no devolvió el catálogo.');
       const products = new Map(), ambiguous = new Set();
@@ -21,10 +26,17 @@ export function createInventoryCatalog(request) {
       }
       for (const key of ambiguous) products.delete(key);
       if (!products.size) throw Error('Data Maestra no devolvió códigos únicos.');
-      master = products;
-      return master;
-    }).catch(() => master).finally(() => { pendingMaster = null; });
-    return pendingMaster;
+      if (sequence === masterRequest) {
+        master = products;
+        lastMasterRead = {data, at:Date.now()};
+        onProducts(currentProducts());
+      }
+      return data;
+    }).finally(() => {
+      if (pendingMaster?.promise === promise) pendingMaster = null;
+    });
+    pendingMaster = {force, promise};
+    return promise;
   }
 
   function sourceSnapshot(data) {
@@ -48,10 +60,12 @@ export function createInventoryCatalog(request) {
 
   async function qrSnapshot(data) {
     if (data.catalog === 'manual') return request('qr.catalog', data);
-    const [reply, products] = await Promise.all([sourceSnapshot(data), freshMaster()]);
+    const readingMaster = masterSnapshot().catch(() => undefined);
+    const [reply] = await Promise.all([sourceSnapshot(data), readingMaster]);
+    const products = new Map(currentProducts().map(p => [codeKey(p.code), p]));
     if (!reply?.ok || reply.source !== 'PRODUCTOS') return reply;
     const base = Array.isArray(reply.products) ? reply : source;
-    if (!base || !products) return base ? {...reply, products: base.products, unchanged: false} : reply;
+    if (!base || !products.size) return base ? {...reply, products: base.products, unchanged: false} : reply;
 
     // Conservar los IDs del catálogo QR y los códigos anteriores de las etiquetas impresas.
     const joined = new Map(base.products.map(item => {
@@ -69,19 +83,25 @@ export function createInventoryCatalog(request) {
   }
 
   async function kardexSnapshot(data) {
-    const [snapshot, products] = await Promise.all([request('kardex.snapshot', data), freshMaster()]);
-    if (!products || !Array.isArray(snapshot?.movements)) return snapshot;
+    const masterRead = masterSnapshot().catch(() => undefined);
+    const snapshot = await request('kardex.snapshot', data);
+    if (!Array.isArray(snapshot?.movements)) return snapshot;
+    fromKardex = new Map((snapshot.products || []).filter(p => p.code && p.description).map(p =>
+      [codeKey(p.code), {code: p.code, desc: p.description, um: p.unit || '', type: p.type || ''}]));
+    onProducts(currentProducts());
+    await masterRead;
     const joined = new Map((snapshot.products || []).map(p => [codeKey(p.code), p]));
-    for (const [key, current] of products) {
+    for (const current of currentProducts()) {
+      const key = codeKey(current.code);
       joined.set(key, {...joined.get(key), code: current.code, description: current.desc, unit: current.um, type: current.type});
     }
     return {...snapshot, products: [...joined.values()]};
   }
 
   function invalidate() {
-    lastMasterAttempt = 0;
+    lastMasterRead = 0;
     lastSourceRead = 0;
   }
 
-  return {qrSnapshot, kardexSnapshot, invalidate};
+  return {qrSnapshot, kardexSnapshot, masterSnapshot, currentProducts, invalidate};
 }
