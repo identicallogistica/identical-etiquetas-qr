@@ -2171,7 +2171,54 @@ async function showMovementStock(){
 const saveLabelHistoryOnly=saveHistory;saveHistory=registerMovement;
 
 const movementOriginalSelect=selectProduct;selectProduct=function(product){const result=movementOriginalSelect(product);movementUpdateUnit(product);movementFormChanged();return result;};
-const movementOriginalApplyProducts=applySharedProducts;applySharedProducts=function(items,data){const field=document.getElementById('searchInput'),previous=selectedProduct,selectedText=previous&&field.value===previous.code+' · '+previous.desc;const result=movementOriginalApplyProducts(items,data);if(selectedText&&selectedProduct)field.value=selectedProduct.code+' · '+selectedProduct.desc;movementUpdateUnit(selectedProduct);movementFormChanged();return result;};
+let erpProducts = new Map(), embeddedPendingCode = '', pendingQrRoute = null;
+function mergeErpProducts(items){
+  if(!erpProducts.size)return items;
+  const joined = new Map(items.map(item=>[norm(item.code),item]));
+  for(const [key,current] of erpProducts){
+    const old=joined.get(key);
+    // El ID impreso y los alias QR permanecen asociados al mismo código.
+    joined.set(key,old?{...old,desc:current.desc,um:current.um,type:current.type}:current);
+  }
+  return [...joined.values()];
+}
+function resolvePendingErpProduct(){
+  if(!embeddedPendingCode || document.getElementById('searchInput').value!==embeddedPendingCode)return;
+  const product=products.find(p=>norm(p.code)===norm(embeddedPendingCode));
+  if(product){
+    embeddedPendingCode='';
+    selectProduct(product);
+  }
+}
+function acceptErpProducts(items){
+  if(!Array.isArray(items)||!items.length)return;
+  erpProducts=new Map(normalizeProducts(items).map(p=>[norm(p.code),p]));
+  if(sharedState.catalogMode==='manual')return;
+  const before=selectedProduct;
+  const search=document.getElementById('searchInput');
+  const ownsSearch=before&&search.value===before.code+' · '+before.desc;
+  products=mergeErpProducts(products);
+  if(before){
+    const current=products.find(p=>norm(p.code)===norm(before.code));
+    if(current&&(current.desc!==before.desc||current.um!==before.um||current.type!==before.type)){
+      selectedProduct=current;
+      if(ownsSearch)search.value=current.code+' · '+current.desc;
+      showSelected();movementUpdateUnit(current);updatePreview();movementFormChanged();
+    }
+  }
+  if(!before){resolvePendingErpProduct();pendingQrRoute?.();}
+  if(document.getElementById('results').childElementCount)searchProducts();
+}
+const movementOriginalApplyProducts=applySharedProducts;
+applySharedProducts=function(items,data){
+  const field=document.getElementById('searchInput'),previous=selectedProduct;
+  const selectedText=previous&&field.value===previous.code+' · '+previous.desc;
+  const result=movementOriginalApplyProducts(data.source==='PRODUCTOS'?mergeErpProducts(items):items,data);
+  if(selectedText&&selectedProduct)field.value=selectedProduct.code+' · '+selectedProduct.desc;
+  movementUpdateUnit(selectedProduct);movementFormChanged();resolvePendingErpProduct();
+  return result;
+};
+
 const movementOriginalScan=processScan;
 processScan=function(text){const ok=movementOriginalScan(text);movementState.scan=ok?parseQR(text):null;if(ok){const box=document.getElementById('scanResult'),actions=document.createElement('div');actions.className='actions';for(const [mode,title] of [['ingreso','Registrar ingreso'],['salida','Salida a sede'],['consumo','Salida por uso'],['traslado','Traslado entre sedes'],['etiqueta','Solo etiqueta'],['stock','Ver stock']]){const button=document.createElement('button');button.type='button';button.className='btn btn-blue';button.textContent=title;button.onclick=()=>mode==='stock'?showScannedStock():useScannedMovement(mode);actions.appendChild(button);}box.appendChild(actions);}return ok;};
 function useScannedMovement(mode){const q=movementState.scan;if(!q)return;const p=resolveScannedProduct(q);if(!p){notice('Actualiza PRODUCTOS para reconocer el producto.');return;}selectProduct(p);document.getElementById('lotField').value=q.LOTE||'';document.getElementById('expiryField').value=/^\d{8}$/.test(q.VENCE||'')?q.VENCE.slice(0,4)+'-'+q.VENCE.slice(4,6)+'-'+q.VENCE.slice(6,8):'';document.getElementById('movementMode').value=mode;document.getElementById('movementAmount').value='';movementState.lastSignature='';changeMovementMode();openPage('labels');renderDesignEditor();updatePreview();document.getElementById(mode==='etiqueta'?'qtyField':'movementAmount').focus();notice('QR cargado. Completa la cantidad y los datos del movimiento.');}
@@ -2429,6 +2476,7 @@ function embeddedUseStock(route) {
 async function openErpMovementDialog(route){
   if(!embeddedModes.includes(route.section))return;
   embeddedMovementRequest=route.requestId;
+  embeddedPendingCode='';
   const dialog=document.getElementById('movementFeedback');
   if(dialog.open){dialog.close();document.body.classList.remove('movement-feedback-open');movementTicketState.active=null;}
   delete document.documentElement.dataset.erpTicket;
@@ -2443,8 +2491,14 @@ async function openErpMovementDialog(route){
   embeddedMovementOptions(route);
   showSelected();notice('');movementStatus('');
   const item=products.find(p=>norm(p.code)===norm(route.code||''));
-  if(item)selectProduct(item);
+  const live=erpProducts.get(norm(route.code||''));
+  const panel=route.product?.description && norm(route.product.code)===norm(route.code) ?
+    {code:route.product.code,desc:route.product.description,um:route.product.unit||'',type:route.product.type||''}:null;
+  const current=live||panel;
+  if(current)selectProduct({...item,...current,id:item?.id||current.id||''});
+  else if(item)selectProduct(item);
   else if(route.code){
+    embeddedPendingCode=route.code;
     field('searchInput').value=route.code;searchProducts();
   }
   if(route.lot)field('lotField').value=route.lot;
@@ -2479,18 +2533,6 @@ async function openErpMovementDialog(route){
       }
       movementStatus(saved.result.message,'error');
     }
-  }
-  if(!selectedProduct&&route.code){
-    const original=applySharedProducts;
-    applySharedProducts=function(items,data){
-      const result=original(items,data);
-      applySharedProducts=original;
-      if(embeddedMovementRequest===route.requestId&&field('searchInput').value===route.code){
-        const product=products.find(p=>norm(p.code)===norm(route.code));
-        if(product){selectProduct(product);embeddedUseStock(route);}
-      }
-      return result;
-    };
   }
   movementFormChanged();updatePreview();
   if(selectedProduct)field('movementAmount').focus();
@@ -2592,11 +2634,15 @@ function activateErpQrRoute(embedded=false) {
   // Conserva lo escrito por la persona si inicia otra búsqueda durante la primera carga.
   const field = document.getElementById('searchInput');
   field.value = route.code;
+  pendingQrRoute=()=>{
+    if(field.value!==route.code||useCode(false))pendingQrRoute=null;
+  };
   const before = applySharedProducts;
   applySharedProducts = function(items, data) {
     const result = before(items, data);
     if (!data || data.source !== 'PRODUCTOS' && data.source !== 'manual') return result;
     applySharedProducts = before;
+    pendingQrRoute=null;
     if (field.value === route.code) useCode(true);
     return result;
   };
@@ -2641,19 +2687,20 @@ function activateErpQrRoute(embedded=false) {
     if (event.source !== parent || event.origin !== origin) return;
     const message = event.data;
     if(!message)return;
+    if(document.documentElement.dataset.erpReady==='1'&&message.type==='identical.erp.catalog.products'){acceptErpProducts(message.items);return;}
+    if(document.documentElement.dataset.erpReady==='1'&&message.type==='identical.erp.catalog.changed'){refreshSharedBase(true);return;}
     if(embedded&&document.documentElement.dataset.erpReady==='1'){
       if(message.type==='identical.erp.movement.open'){
         openErpMovementDialog(message).catch(error=>movementStatus(error.message,'error'));
         return;
       }
       if(message.type==='identical.erp.movement.close'){
-        embeddedMovementRequest='';
+        embeddedMovementRequest='';embeddedPendingCode='';
         const feedback=document.getElementById('movementFeedback');
         if(feedback.open&&!movementTicketState.printing)movementFeedbackClose();
         stopCamera();
         return;
       }
-      if(message.type==='identical.erp.catalog.changed'){refreshSharedBase(true);return;}
     }
     if(message.type !== 'identical.erp.result' || !pending.has(message.id)) return;
     const wait = pending.get(message.id);
@@ -2702,6 +2749,7 @@ function activateErpQrRoute(embedded=false) {
       original.replaceWith(script);
     }
     if(embedded)activateErpMovementDialog();else activateErpQrRoute();
+    post({type:'identical.erp.catalog.ready'});
   }
   start();
 })();

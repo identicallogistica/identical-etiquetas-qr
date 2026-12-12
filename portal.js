@@ -1,5 +1,5 @@
-import {openModule} from './modulos.js?v=20261211-kardex';
-import {createInventoryCatalog} from './inventory-catalog.js';
+import {openModule} from './modulos.js?v=20261211-catalogo';
+import {createInventoryCatalog} from './inventory-catalog.js?v=20261211-catalogo';
 
 const ENDPOINT = 'https://script.google.com/macros/s/AKfycbwI9V7Ahh3y_fFndJex9BXaszM3mWdNIm4GQwmaFQyhJlmOehzunaiirWsCzHWQnOF9/exec';
 const protocol = 'identical.erp/1';
@@ -30,8 +30,9 @@ let email='', current=null, renderSeq=0, dispose=()=>{}, controller=null, qrFram
 const root=qs('#content'), form=qs('#login-form'), message=qs('#login-message');
 const movementDialog=qs('#kardex-movement'), notifications=qs('#kardex-notifications');
 const movementTitles={ingreso:'Registrar ingreso',salida:'Registrar salida',traslado:'Registrar traslado',consumo:'Registrar consumo'};
-const qrVersion='20261211-kardex';
-let catalog=createInventoryCatalog(rpc), modalFrame=null, modalReady=false, modalRoute=null;
+const qrVersion='20261211-catalogo';
+let catalog=createInventoryCatalog(rpc, broadcastProducts), modalFrame=null, modalReady=false, modalRoute=null;
+let refreshView=null, updating=null;
 const qrReads=new Map(), toasts=new Map();
 function keepToken(value) {
   sessionToken=value;
@@ -41,7 +42,8 @@ function endLocal(msg='') {
   renderSeq++;controller?.abort();dispose();dispose=()=>{};qrFrame=null;current=null;email='';keepToken('');
   if(movementDialog.open)movementDialog.close();
   modalFrame?.remove();modalFrame=null;modalReady=false;modalRoute=null;
-  catalog=createInventoryCatalog(rpc);qrReads.clear();
+  catalog=createInventoryCatalog(rpc, broadcastProducts);qrReads.clear();refreshView=null;updating=null;
+  showRefresh('', false);
   for(const toast of toasts.values())clearTimeout(toast.timer);
   toasts.clear();notifications.replaceChildren();
   root.replaceChildren();qs('#app').hidden=true;qs('#login').hidden=false;qs('#user-email').textContent='';message.textContent=msg;
@@ -128,8 +130,44 @@ function warmMovement() {
   modalFrame.className='portal-movement-frame';
   movementDialog.append(modalFrame);
 }
+function broadcastProducts(items=catalog.currentProducts(), target=null) {
+  if(!email||!items.length)return;
+  const frames=target?[target]:[qrFrame?.contentWindow,modalFrame?.contentWindow];
+  for(const frame of frames)frame?.postMessage({type:'identical.erp.catalog.products',items},location.origin);
+}
+function showRefresh(status,busy) {
+  for(const prefix of ['portal','movement']){
+    const button=qs('#'+prefix+'-refresh'), output=qs('#'+prefix+'-refresh-status');
+    button.disabled=busy;
+    button.textContent=busy?'Actualizando…':'Actualizar';
+    output.textContent=status;
+    output.hidden=!status;
+  }
+}
+async function refreshInventory() {
+  if(!email||updating)return updating;
+  showRefresh('Consultando Data Maestra…',true);
+  const requestCatalog=catalog;
+  const reads=[catalog.masterSnapshot(true),refreshView?.(true)];
+  updating=Promise.all(reads).then(([, result])=>{
+    if(catalog!==requestCatalog)return;
+    if(result===false)throw Error('No se pudo actualizar la vista.');
+    for(const frame of [qrFrame,modalFrame]){
+      frame?.contentWindow?.postMessage({type:'identical.erp.catalog.changed'},location.origin);
+    }
+    showRefresh('Actualizado.',false);
+  }).catch(error=>{
+    if(catalog===requestCatalog)showRefresh(error.message||'No se pudo actualizar. Vuelve a intentar.',false);
+  }).finally(()=>{
+    if(catalog===requestCatalog)updating=null;
+  });
+  return updating;
+}
+qs('#portal-refresh').onclick=refreshInventory;
+qs('#movement-refresh').onclick=refreshInventory;
 function tellModal() {
   if(!modalReady||!modalRoute||!movementDialog.open)return;
+  broadcastProducts(catalog.currentProducts(),modalFrame.contentWindow);
   modalFrame.contentWindow.postMessage({type:'identical.erp.movement.open',...modalRoute},location.origin);
 }
 function openMovement(section, options={}) {
@@ -182,12 +220,12 @@ function movementToast(m) {
 function go(key='home',options={},push=true){
   if(!email)return;if(!['home','kardex','maestra','qr'].includes(key))key='home';
   if(movementDialog.open)movementDialog.close();
-  const gen=++renderSeq;controller?.abort();dispose();dispose=()=>{};qrFrame=null;controller=new AbortController();current=key;root.replaceChildren();
+  const gen=++renderSeq;controller?.abort();dispose();dispose=()=>{};qrFrame=null;refreshView=null;controller=new AbortController();current=key;root.replaceChildren();
   if(push){const dest=new URL(location.href);dest.search='';dest.hash='';if(key!=='home')dest.searchParams.set('module',key);if(key==='qr')for(const k of ['section','code','warehouse','lot','location','exp'])if(options[k])dest.searchParams.set(k,options[k]);history.pushState(null,'',dest);}
   document.title=({home:'Módulos',maestra:'Data Maestra',kardex:'Kardex',qr:'Etiquetas QR'}[key])+' · Identical';
   document.querySelectorAll('#nav button').forEach(b=>{if(b.dataset.go===key)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   if(key==='home')home();else if(key==='qr')makeQR(options);else {
-    try{const cleanup=openModule(key,{root,rpc:inventoryRequest,go,openMovement,warmMovement,signal:controller.signal});if(typeof cleanup==='function')dispose=cleanup;else if(cleanup?.catch)cleanup.catch(e=>{if(gen===renderSeq)root.append(el('p','portal-error',e.message));});}
+    try{const cleanup=openModule(key,{root,rpc:inventoryRequest,go,openMovement,warmMovement,refreshInventory,setRefresh:fn=>{refreshView=fn;},signal:controller.signal});if(typeof cleanup==='function')dispose=cleanup;else if(cleanup?.catch)cleanup.catch(e=>{if(gen===renderSeq)root.append(el('p','portal-error',e.message));});}
     catch(e){root.append(el('p','portal-error',e.message));}
   }
   window.scrollTo(0,0);
@@ -196,6 +234,7 @@ const qrMethods=new Set(['qr.options','qr.catalog','qr.status','qr.stock','qr.op
 function inventoryRequest(method,data={}) {
   if(method==='kardex.snapshot')return catalog.kardexSnapshot(data);
   if(method==='qr.catalog')return catalog.qrSnapshot(data);
+  if(method==='master.snapshot')return catalog.masterSnapshot();
   if(method==='qr.options'||method==='qr.status'){
     const memo=qrReads.get(method);
     if(memo&&memo.until>Date.now())return memo.promise;
@@ -206,7 +245,7 @@ function inventoryRequest(method,data={}) {
     qrReads.set(method,{promise,until:Date.now()+(method==='qr.options'?60000:8000)});
     return promise;
   }
-  if(!method.startsWith('master.')||method==='master.snapshot')return rpc(method,data);
+  if(!method.startsWith('master.'))return rpc(method,data);
   return rpc(method,data).then(result=>{
     if(result?.ok){
       catalog.invalidate();
@@ -221,6 +260,7 @@ window.addEventListener('message',async e=>{
   if(!fromModal&&e.source!==qrFrame?.contentWindow)return;
   const m=e.data;
   if(!m)return;
+  if(m.type==='identical.erp.catalog.ready'){broadcastProducts(catalog.currentProducts(),e.source);return;}
   if(m.type==='identical.erp.changed'){window.dispatchEvent(new Event('identical-kardex-change'));return;}
   if(fromModal&&m.type==='identical.erp.movement.ready'){modalReady=true;tellModal();return;}
   if(m.type==='identical.erp.movement.notice'){

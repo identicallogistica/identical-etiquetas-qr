@@ -279,7 +279,7 @@ export function openModule(key, ctx) {
     lastSuccess: 0,
     busy: false
   };
-  let refreshAgain = false;
+  let activeRefresh;
   const state = {
     s,
     ctx,
@@ -317,7 +317,7 @@ export function openModule(key, ctx) {
       hour: '2-digit',
       minute: '2-digit',
       timeZone: 'America/Lima'
-    }).format(new Date(s.lastSuccess))) : null, btn(s.loading ? 'Actualizando…' : 'Actualizar', 'refresh', () => refresh(true), 'ix-small', {
+    }).format(new Date(s.lastSuccess))) : null, btn(s.loading ? 'Actualizando…' : 'Actualizar', 'refresh', () => ctx.refreshInventory ? ctx.refreshInventory() : refresh(true), 'ix-small', {
       disabled: s.loading,
       'data-focus': 'update'
     })));
@@ -392,17 +392,20 @@ export function openModule(key, ctx) {
       ...params
     });
   }
-  async function refresh(manual = false) {
-    if (s.closed || !manual && (s.dialog || s.busy)) return;
-    if (s.loading) {
-      if (manual) refreshAgain = true;
-      return;
+  function refresh(manual = false) {
+    if (activeRefresh) {
+      return manual ? activeRefresh.then(() => refresh(true)) : activeRefresh;
     }
+    activeRefresh = loadSnapshot(manual).finally(() => { activeRefresh = null; });
+    return activeRefresh;
+  }
+  async function loadSnapshot(manual) {
+    if (s.closed || !manual && (s.dialog || s.busy)) return;
     s.loading = true;
     if (manual || !s.data) s.error = '';
     if (manual || !s.data) render();
     try {
-      const data = await ctx.rpc(master ? 'master.snapshot' : 'kardex.snapshot', {});
+      const data = await ctx.rpc(master ? 'master.snapshot' : 'kardex.snapshot', !master && manual ? {refresh: true} : {});
       if (s.closed) return;
       if (master ? !Array.isArray(data?.sections) : !Array.isArray(data?.movements)) throw new Error('La hoja devolvió una respuesta incompleta. Vuelve a actualizar.');
       if (!master) {
@@ -424,19 +427,17 @@ export function openModule(key, ctx) {
             data.lots?.some(row => clean(row.code) === code))) s.selectedDetail = null;
       }
       ctx.onStatus?.('Sincronizado');
+      return true;
     } catch (e) {
       if (!s.closed) {
         s.error = 'No se pudo actualizar. ' + errorText(e);
         ctx.onStatus?.('Pendiente de sincronizar');
       }
+      return false;
     } finally {
       if (!s.closed) {
         s.loading = false;
         render();
-        if (refreshAgain) {
-          refreshAgain = false;
-          refresh(true);
-        }
       }
     }
   }
@@ -544,6 +545,7 @@ export function openModule(key, ctx) {
     stop();
     return stop;
   }
+  ctx.setRefresh?.(refresh);
   refresh(true);
   return stop;
 }
