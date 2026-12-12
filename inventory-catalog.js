@@ -1,11 +1,11 @@
 const codeKey = value => String(value ?? '').trim().toUpperCase();
 
 export function createInventoryCatalog(request, onProducts = () => {}) {
-  let master, fromKardex = new Map(), source, pendingMaster, pendingSource;
+  let master, source, pendingMaster, pendingSource;
   let lastMasterRead = 0, lastSourceRead = 0, masterRequest = 0;
 
   function currentProducts() {
-    return [...new Map([...fromKardex, ...(master || [])]).values()];
+    return master ? [...master.values()] : null;
   }
 
   function masterSnapshot(force = false) {
@@ -15,17 +15,18 @@ export function createInventoryCatalog(request, onProducts = () => {}) {
     const promise = request('master.snapshot', force ? {refresh:true} : {}).then(data => {
       const rows = data?.sections?.find(section => section.key === 'productos')?.rows;
       if (!Array.isArray(rows) || !rows.length) throw Error('Data Maestra no devolvió el catálogo.');
-      const products = new Map(), ambiguous = new Set();
+      const products = new Map(), seen = new Set(), ambiguous = new Set();
       for (const {cells} of rows) {
         if (!Array.isArray(cells)) continue;
-        const [id, code, desc, um, type] = cells.map(value => String(value ?? '').trim());
+        const [id, code, desc, um, type, , state] = cells.map(value => String(value ?? '').trim());
         const key = codeKey(code);
         if (!key || !desc) continue;
-        if (products.has(key)) ambiguous.add(key);
-        products.set(key, {id, code, desc, um, type});
+        if (seen.has(key)) ambiguous.add(key);
+        seen.add(key);
+        if (codeKey(state) === 'ACTIVO') products.set(key, {id, code, desc, um, type});
       }
       for (const key of ambiguous) products.delete(key);
-      if (!products.size) throw Error('Data Maestra no devolvió códigos únicos.');
+      if (!seen.size) throw Error('Data Maestra no devolvió códigos de producto.');
       if (sequence === masterRequest) {
         master = products;
         lastMasterRead = {data, at:Date.now()};
@@ -58,23 +59,28 @@ export function createInventoryCatalog(request, onProducts = () => {}) {
     return pendingSource;
   }
 
+  async function ensureCatalog() {
+    try {
+      await masterSnapshot();
+      if (!master && pendingMaster) await pendingMaster.promise;
+      if (!master) throw Error('No se pudo consultar el catálogo activo.');
+    } catch (error) {
+      if (!master) throw error;
+    }
+  }
+
   async function qrSnapshot(data) {
-    if (data.catalog === 'manual') return request('qr.catalog', data);
-    const readingMaster = masterSnapshot().catch(() => undefined);
-    const [reply] = await Promise.all([sourceSnapshot(data), readingMaster]);
-    const products = new Map(currentProducts().map(p => [codeKey(p.code), p]));
+    const [reply] = await Promise.all([sourceSnapshot(data), ensureCatalog()]);
     if (!reply?.ok || reply.source !== 'PRODUCTOS') return reply;
     const base = Array.isArray(reply.products) ? reply : source;
-    if (!base || !products.size) return base ? {...reply, products: base.products, unchanged: false} : reply;
+    if (!base) return reply;
 
-    // Conservar los IDs del catálogo QR y los códigos anteriores de las etiquetas impresas.
-    const joined = new Map(base.products.map(item => {
-      const key = codeKey(item.code);
-      const current = products.get(key);
-      return [key, current ? {...item, desc: current.desc, um: current.um, type: current.type} : item];
-    }));
-    for (const [key, current] of products) if (!joined.has(key)) joined.set(key, current);
-    const items = [...joined.values()];
+    // Conservar el ID y los alias de las etiquetas emitidas para cada código activo.
+    const previous = new Map(base.products.map(item => [codeKey(item.code), item]));
+    const items = currentProducts().map(current => {
+      const old = previous.get(codeKey(current.code));
+      return old ? {...current, ...old, desc: current.desc, um: current.um, type: current.type} : current;
+    });
     const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([base.revision, items])));
     const revision = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
     const unchanged = revision === data.revision;
@@ -83,19 +89,25 @@ export function createInventoryCatalog(request, onProducts = () => {}) {
   }
 
   async function kardexSnapshot(data) {
-    const masterRead = masterSnapshot().catch(() => undefined);
-    const snapshot = await request('kardex.snapshot', data);
+    const [snapshot] = await Promise.all([request('kardex.snapshot', data), ensureCatalog()]);
     if (!Array.isArray(snapshot?.movements)) return snapshot;
-    fromKardex = new Map((snapshot.products || []).filter(p => p.code && p.description).map(p =>
-      [codeKey(p.code), {code: p.code, desc: p.description, um: p.unit || '', type: p.type || ''}]));
-    onProducts(currentProducts());
-    await masterRead;
-    const joined = new Map((snapshot.products || []).map(p => [codeKey(p.code), p]));
-    for (const current of currentProducts()) {
-      const key = codeKey(current.code);
-      joined.set(key, {...joined.get(key), code: current.code, description: current.desc, unit: current.um, type: current.type});
-    }
-    return {...snapshot, products: [...joined.values()]};
+    const previous = new Map((snapshot.products || []).map(p => [codeKey(p.code), p]));
+    const products = currentProducts().map(p => ({
+      ...previous.get(codeKey(p.code)), code: p.code, description: p.desc, unit: p.um, type: p.type
+    }));
+    const activeRows = rows => (rows || []).filter(row => master.has(codeKey(row.code)));
+    return {...snapshot, products, registered: activeRows(snapshot.registered), stock: activeRows(snapshot.stock),
+      lots: activeRows(snapshot.lots), movements: activeRows(snapshot.movements)};
+  }
+
+  async function stockLookup(method, data) {
+    await ensureCatalog();
+    const key = codeKey(data.code);
+    const product = master.get(key);
+    if (!product) throw Error('El código no figura en el catálogo activo.');
+    const detail = await request(method, {...data, code: product.code});
+    if (!master.has(key)) throw Error('El código no figura en el catálogo activo.');
+    return detail;
   }
 
   function invalidate() {
@@ -103,5 +115,5 @@ export function createInventoryCatalog(request, onProducts = () => {}) {
     lastSourceRead = 0;
   }
 
-  return {qrSnapshot, kardexSnapshot, masterSnapshot, currentProducts, invalidate};
+  return {qrSnapshot, kardexSnapshot, stockLookup, masterSnapshot, currentProducts, invalidate};
 }
