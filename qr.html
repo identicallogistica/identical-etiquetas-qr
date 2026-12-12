@@ -1082,6 +1082,8 @@ async function openSharedAdmin(){
 function initializeSharedBase(){const section=document.getElementById('sharedBasePanel');if(!sharedConfigured()){if(section)section.hidden=true;return;}sharedState.enabled=true;if(section)section.hidden=false;const cached=readStored(SHARED_KEYS.cache,null);sharedState.backup=readStored(SHARED_KEYS.backup,null);if(sharedState.backup&&(!Array.isArray(sharedState.backup.products)||typeof sharedState.backup.completed!=='boolean'))sharedState.backup=null;if(!cached&&products.length&&!sharedState.backup){sharedState.backup={products:products.slice(),completed:false,createdAt:new Date().toISOString()};LocalData.write(SHARED_KEYS.backup,sharedState.backup);}if(cached&&Array.isArray(cached.products)&&/^[a-f0-9]{64}$/.test(cached.revision||'')){const items=normalizeProducts(cached.products);if(items.length===cached.count){sharedState.revision=cached.revision;sharedState.generation=Number(cached.generation)||0;sharedState.serverCount=items.length;sharedState.updatedAt=cached.updatedAt||'';sharedState.sawRemoteBase=Boolean(cached.sawRemoteBase);const localPending=sharedState.backup&&!sharedState.backup.completed&&sharedState.backup.products.length;sharedState.usingLocal=!items.length&&localPending&&!sharedState.sawRemoteBase;products=sharedState.usingLocal?sharedState.backup.products:items;updateBaseStatus();showSelected();updatePreview();}}const pending=readStored(SHARED_KEYS.pending,null);if(pending&&/^[A-Za-z0-9_-]{12,80}$/.test(pending.id||'')&&['replace','merge','clear'].includes(pending.action)&&Date.now()-pending.startedAt<10*60*1000)sharedState.pending=pending;const save=document.getElementById('saveBaseButton');if(save)save.textContent='Guardar base compartida';const help=document.getElementById('baseStorageHelp');if(help)help.textContent='Los productos se comparten entre laptop y celular. Los cambios se publican con la cuenta identicallogistica. El historial de impresión y las medidas de la impresora se conservan en cada equipo.';sharedStatus('Conectando con la base compartida…');renderMigration();window.addEventListener('focus',()=>refreshSharedBase());window.addEventListener('online',()=>refreshSharedBase());document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSharedBase();});window.addEventListener('pagehide',()=>clearTimeout(sharedState.timer));refreshSharedBase();}
 
 
+let erpProducts = null;
+const activeQrCode = code => erpProducts?.has(norm(code)) === true;
 let products = normalizeProducts(readStored(STORAGE_KEYS.products, []));
 let historyData = readStored(STORAGE_KEYS.history, []);
 if(!Array.isArray(historyData))historyData=[];
@@ -1121,7 +1123,7 @@ document.getElementById('searchInput').addEventListener('input',()=>searchProduc
 
 function searchProducts(){const q=norm(document.getElementById('searchInput').value);const box=document.getElementById('results');box.innerHTML='';if(!q)return;let matches=0;for(const p of products){if(![p.code,p.id,p.desc].some(v=>norm(v).includes(q)))continue;matches++;if(matches>50)continue;const d=document.createElement('div');d.className='result';d.setAttribute('role','option');d.tabIndex=0;d.innerHTML='<b>'+esc(p.code)+(p.id?' · '+esc(p.id):'')+'</b><small>'+esc(p.desc)+'</small>';d.onclick=()=>selectProduct(p);d.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();selectProduct(p);}else if(e.key==='ArrowDown'&&d.nextElementSibling){e.preventDefault();d.nextElementSibling.focus();}else if(e.key==='ArrowUp'){e.preventDefault();(d.previousElementSibling||document.getElementById('searchInput')).focus();}};box.appendChild(d);}if(!matches)box.innerHTML='<div class="result"><small>Sin resultados. Carga tu base en Productos.</small></div>';else if(matches>50){const info=document.createElement('div');info.className='result';info.textContent='Mostrando 50 de '+matches+'. Escribe más para precisar la búsqueda.';box.appendChild(info);}}
 
-function selectProduct(p){selectedProduct=p; document.getElementById('searchInput').value = p.code+' · '+p.desc; document.getElementById('results').innerHTML=''; showSelected(); updatePreview();}
+function selectProduct(p){if(!activeQrCode(p.code))return;selectedProduct=p; document.getElementById('searchInput').value = p.code+' · '+p.desc; document.getElementById('results').innerHTML=''; showSelected(); updatePreview();}
 function showSelected(){
   document.getElementById('productName').textContent = selectedProduct? selectedProduct.desc : 'Producto no seleccionado';
   document.getElementById('productDesc').textContent = selectedProduct? 'Producto listo para imprimir con QR.' : 'Selecciona un producto desde la búsqueda.';
@@ -1193,7 +1195,7 @@ function resolveScannedProduct(q,catalog=products) {
   const code=norm(q.COD),id=norm(q.ID);
   const byId=id?catalog.filter(product=>norm(product.id)===id):[];
   if(byId.length>1)return null;
-  if(!code)return byId[0]||null;
+  if(!code)return activeQrCode(byId[0]?.code)?byId[0]:null;
 
   // Keep the original prefix and suffix of a migrated product code.
   const shortened=code.length===9?code.replace(/^([A-Z]+|\d{2})0(\d+)$/,'$1$2'):code;
@@ -1205,6 +1207,7 @@ function resolveScannedProduct(q,catalog=products) {
   if(matches.length!==1)return null;
 
   const product=matches[0],current=norm(product.code),currentId=norm(product.id);
+  if(!activeQrCode(current))return null;
   if(byId.length&&byId[0]!==product)return null;
   if(migrated&&current===code)return null;
   if(current!==code&&id!==currentId&&/^PRD-/.test(id)&&/^PRD-/.test(currentId))return null;
@@ -1316,7 +1319,7 @@ searchProducts = function(reset=true) {
   box.innerHTML='';
   if (!UpdateCore.normalize(query)) return;
   if (reset!==false) updateSearchPage=1;
-  if (updateSearchSource!==products) {updateSearchSource=products;updateSearchIndex=UpdateCore.searchIndex(products);}
+  if (updateSearchSource!==products) {updateSearchSource=products;updateSearchIndex=UpdateCore.searchIndex(products.filter(p=>activeQrCode(p.code)));}
   const found=UpdateCore.search(updateSearchIndex,query),shown=found.slice(0,50*updateSearchPage);
   for (const p of shown) {
     const row=document.createElement('div');row.className='result';row.setAttribute('role','option');row.tabIndex=0;
@@ -2074,7 +2077,7 @@ function movementSignatureOf(data){return JSON.stringify(movementSignatureFields
 function movementCanonicalSignature(signature){try{const values=JSON.parse(signature),code=values[movementSignatureFields.indexOf('code')],product=selectedProduct&&selectedProduct.code===code?selectedProduct:products.find(p=>p.code===code);if(product&&product.um)values[movementSignatureFields.indexOf('unit')]=product.um;return JSON.stringify(values);}catch(e){return signature;}}
 function movementFormChanged(){const button=document.getElementById('registerMovementButton');button.disabled=movementState.queuing;if(movementMode()==='etiqueta')return;try{const signature=movementCanonicalSignature(movementSignature());button.disabled=button.disabled||signature===movementCanonicalSignature(movementState.lastSignature)||movementState.queue.some(r=>movementCanonicalSignature(movementSignatureOf(r.value))===signature);}catch(e){}}
 function movementData(){
-  const value=id=>document.getElementById(id).value.trim();if(!selectedProduct)throw Error('Selecciona un producto.');
+  const value=id=>document.getElementById(id).value.trim();if(!selectedProduct||!activeQrCode(selectedProduct.code))throw Error('Selecciona un producto activo.');
   const amount=Number(value('movementAmount'));if(!Number.isFinite(amount)||amount<=0||amount>1000000000)throw Error('Escribe la cantidad del movimiento, mayor que cero y hasta 1000000000.');if(Math.abs(amount*1000000-Math.round(amount*1000000))>.0001)throw Error('La cantidad del movimiento admite hasta seis decimales.');
   const unit=value('movementUnit')||selectedProduct.um||'';if(!unit)throw Error('Completa Unidad de medida (U.M.), por ejemplo UND.');
   if(value('lotField').length>500)throw Error('El lote admite hasta 500 caracteres.');if(value('expiryField')&&!/^\d{4}-\d{2}-\d{2}$/.test(value('expiryField')))throw Error('Revisa el vencimiento: usa una fecha con año de cuatro dígitos.');
@@ -2170,20 +2173,18 @@ async function showMovementStock(){
 }
 const saveLabelHistoryOnly=saveHistory;saveHistory=registerMovement;
 
-const movementOriginalSelect=selectProduct;selectProduct=function(product){const result=movementOriginalSelect(product);movementUpdateUnit(product);movementFormChanged();return result;};
-let erpProducts = new Map(), embeddedPendingCode = '', pendingQrRoute = null;
+const movementOriginalSelect=selectProduct;selectProduct=function(product){if(!activeQrCode(product.code))return;const result=movementOriginalSelect(product);movementUpdateUnit(product);movementFormChanged();return result;};
+let embeddedPendingCode = '', pendingQrRoute = null;
 function mergeErpProducts(items){
-  if(!erpProducts.size)return items;
-  const joined = new Map(items.map(item=>[norm(item.code),item]));
-  for(const [key,current] of erpProducts){
-    const old=joined.get(key);
-    // El ID impreso y los alias QR permanecen asociados al mismo código.
-    joined.set(key,old?{...old,desc:current.desc,um:current.um,type:current.type}:current);
-  }
-  return [...joined.values()];
+  if(!erpProducts)return items;
+  const previous=new Map(items.map(item=>[norm(item.code),item]));
+  return [...erpProducts].map(([key,current])=>{
+    const old=previous.get(key);
+    return old?{...current,...old,desc:current.desc,um:current.um,type:current.type}:current;
+  });
 }
 function resolvePendingErpProduct(){
-  if(!embeddedPendingCode || document.getElementById('searchInput').value!==embeddedPendingCode)return;
+  if(!activeQrCode(embeddedPendingCode) || document.getElementById('searchInput').value!==embeddedPendingCode)return;
   const product=products.find(p=>norm(p.code)===norm(embeddedPendingCode));
   if(product){
     embeddedPendingCode='';
@@ -2191,14 +2192,20 @@ function resolvePendingErpProduct(){
   }
 }
 function acceptErpProducts(items){
-  if(!Array.isArray(items)||!items.length)return;
+  if(!Array.isArray(items))return;
   erpProducts=new Map(normalizeProducts(items).map(p=>[norm(p.code),p]));
-  if(sharedState.catalogMode==='manual')return;
+  updateSearchSource=null;
   const before=selectedProduct;
   const search=document.getElementById('searchInput');
   const ownsSearch=before&&search.value===before.code+' · '+before.desc;
-  products=mergeErpProducts(products);
-  if(before){
+  if(sharedState.catalogMode!=='manual')products=mergeErpProducts(products);
+  if(before&&!activeQrCode(before.code)){
+    selectedProduct=null;
+    if(ownsSearch)search.value='';
+    document.getElementById('movementStock').replaceChildren();
+    showSelected();movementUpdateUnit(null);movementOriginSchedule();updatePreview();movementFormChanged();
+    notice('El producto ya no está disponible en el catálogo activo.');
+  }else if(before && sharedState.catalogMode!=='manual'){
     const current=products.find(p=>norm(p.code)===norm(before.code));
     if(current&&(current.desc!==before.desc||current.um!==before.um||current.type!==before.type)){
       selectedProduct=current;
@@ -2206,9 +2213,19 @@ function acceptErpProducts(items){
       showSelected();movementUpdateUnit(current);updatePreview();movementFormChanged();
     }
   }
-  if(!before){resolvePendingErpProduct();pendingQrRoute?.();}
+  if(!selectedProduct){resolvePendingErpProduct();pendingQrRoute?.();}
+  if(movementState.scan&&!resolveScannedProduct(movementState.scan)){
+    movementState.scan=null;
+    document.getElementById('scanResult').textContent='El código no figura en el catálogo activo.';
+  }
+  if(stockViewState.query&&!activeQrCode(stockViewState.query.code)){
+    stockViewState.sequence++;
+    stockViewState.query=null;
+    document.getElementById('inventoryStockDialog').close();
+  }
   if(document.getElementById('results').childElementCount)searchProducts();
 }
+
 const movementOriginalApplyProducts=applySharedProducts;
 applySharedProducts=function(items,data){
   const field=document.getElementById('searchInput'),previous=selectedProduct;
@@ -2491,12 +2508,8 @@ async function openErpMovementDialog(route){
   embeddedMovementOptions(route);
   showSelected();notice('');movementStatus('');
   const item=products.find(p=>norm(p.code)===norm(route.code||''));
-  const live=erpProducts.get(norm(route.code||''));
-  const panel=route.product?.description && norm(route.product.code)===norm(route.code) ?
-    {code:route.product.code,desc:route.product.description,um:route.product.unit||'',type:route.product.type||''}:null;
-  const current=live||panel;
+  const current=erpProducts?.get(norm(route.code||''));
   if(current)selectProduct({...item,...current,id:item?.id||current.id||''});
-  else if(item)selectProduct(item);
   else if(route.code){
     embeddedPendingCode=route.code;
     field('searchInput').value=route.code;searchProducts();
@@ -2617,7 +2630,7 @@ function activateErpQrRoute(embedded=false) {
 
   if (!route.code) { applyFields(); return; }
   function useCode(complete) {
-    const item = products.find(product => norm(product.code) === norm(route.code));
+    const item = activeQrCode(route.code)?products.find(product => norm(product.code) === norm(route.code)):null;
     if (!item && !complete) return false;
     if (item) selectProduct(item);
     else {
@@ -2625,7 +2638,7 @@ function activateErpQrRoute(embedded=false) {
       searchProducts();
     }
     applyFields();
-    if (route.section === 'stock') {
+    if (route.section === 'stock' && item) {
       inventoryStockOpen({code: route.code, description: item && item.desc || '', lot: route.lot || '', exp: route.exp || '', hasLot: Boolean(route.lot || route.exp)});
     }
     return true;

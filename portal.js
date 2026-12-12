@@ -1,5 +1,5 @@
-import {openModule} from './modulos.js?v=20261211-catalogo';
-import {createInventoryCatalog} from './inventory-catalog.js?v=20261211-catalogo';
+import {openModule} from './modulos.js?v=20261212-activos';
+import {createInventoryCatalog} from './inventory-catalog.js?v=20261212-activos';
 
 const ENDPOINT = 'https://script.google.com/macros/s/AKfycbwI9V7Ahh3y_fFndJex9BXaszM3mWdNIm4GQwmaFQyhJlmOehzunaiirWsCzHWQnOF9/exec';
 const protocol = 'identical.erp/1';
@@ -30,7 +30,7 @@ let email='', current=null, renderSeq=0, dispose=()=>{}, controller=null, qrFram
 const root=qs('#content'), form=qs('#login-form'), message=qs('#login-message');
 const movementDialog=qs('#kardex-movement'), notifications=qs('#kardex-notifications');
 const movementTitles={ingreso:'Registrar ingreso',salida:'Registrar salida',traslado:'Registrar traslado',consumo:'Registrar consumo'};
-const qrVersion='20261211-catalogo';
+const qrVersion='20261212-activos';
 let catalog=createInventoryCatalog(rpc, broadcastProducts), modalFrame=null, modalReady=false, modalRoute=null;
 let refreshView=null, updating=null;
 const qrReads=new Map(), toasts=new Map();
@@ -131,7 +131,7 @@ function warmMovement() {
   movementDialog.append(modalFrame);
 }
 function broadcastProducts(items=catalog.currentProducts(), target=null) {
-  if(!email||!items.length)return;
+  if(!email||!items)return;
   const frames=target?[target]:[qrFrame?.contentWindow,modalFrame?.contentWindow];
   for(const frame of frames)frame?.postMessage({type:'identical.erp.catalog.products',items},location.origin);
 }
@@ -233,7 +233,8 @@ function go(key='home',options={},push=true){
 const qrMethods=new Set(['qr.options','qr.catalog','qr.status','qr.stock','qr.operations','qr.movement','qr.reconfirm','qr.list','qr.append']);
 function inventoryRequest(method,data={}) {
   if(method==='kardex.snapshot')return catalog.kardexSnapshot(data);
-  if(method==='qr.catalog')return catalog.qrSnapshot(data);
+  if(method==='kardex.stock'||method==='qr.stock')return catalog.stockLookup(method,data);
+  if(method==='qr.catalog'&&data.catalog!=='manual')return catalog.qrSnapshot(data);
   if(method==='master.snapshot')return catalog.masterSnapshot();
   if(method==='qr.options'||method==='qr.status'){
     const memo=qrReads.get(method);

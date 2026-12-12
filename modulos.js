@@ -423,7 +423,8 @@ export function openModule(key, ctx) {
         ctx.warmMovement?.();
         // La consulta detallada solo se mantiene si el snapshot no trae existencias.
         const code = clean(s.item);
-        if (s.selectedDetail && (data.stock?.some(row => clean(row.code) === code) ||
+        if (s.selectedDetail && (!data.products?.some(row => clean(row.code) === code) ||
+            data.stock?.some(row => clean(row.code) === code) ||
             data.lots?.some(row => clean(row.code) === code))) s.selectedDetail = null;
       }
       ctx.onStatus?.('Sincronizado');
@@ -506,7 +507,7 @@ export function openModule(key, ctx) {
       if (s.closed || gen !== s.lookupId) return;
       if (!data?.product && !data?.lots?.length && !data?.warehouses?.length) {
         s.item = '';
-        s.searchError = 'No se encontró ese código en el catálogo ni en los movimientos.';
+        s.searchError = 'No se encontró el código en el catálogo activo.';
       } else s.selectedDetail = data;
     } catch (e) {
       if (!s.closed && gen === s.lookupId) {
@@ -740,7 +741,7 @@ function quickPanel(c, index) {
     class: 'ix-hint'
   }, 'Hay ' + fmt(matches.length) + ' coincidencias. Escribe más para afinar la búsqueda.') : null);else if (q) body = el('p', {
     class: 'ix-empty-inline'
-  }, 'Sin coincidencias en los movimientos. Pulsa Consultar para buscar el código en Productos.');else body = el('div', {
+  }, 'Sin coincidencias en el catálogo activo.');else body = el('div', {
     class: 'ix-search-empty'
   }, el('span', {}, icon('pin')), el('div', {}, el('strong', {}, 'Consulta ubicaciones, lotes y saldos'), el('p', {}, 'Busca un producto para registrar su ingreso, salida o traslado.')));
   return card(heading('Consulta rápida de stock', 'search'), form, body);
@@ -952,17 +953,17 @@ function kardexView(c) {
     } = c,
     d = s.data,
     index = kardexIndex(d),
-    stats = d.stats || {};
+    soon = (d.lots || []).filter(r => Number(r.balance) > 0 && expiryInfo(r.exp, nowDay())[2] === 'soon').length;
   const result = [navItems(kSections, s.area, k => c.goTab(k), 'Secciones de Kardex')];
   if (s.area === 'qr') return [...result, qrTools(c)];
   if (s.area !== 'home') return [...result, kTables(c, index)];
   result.push(el('div', {
     class: 'ix-stats'
-  }, stat('Códigos registrados', stats.registered ?? d.registered?.length, 'box', 'mint', () => c.goTab('codes')), stat('Almacenes', d.warehouses?.length, 'store', 'sky', () => c.goTab('stock', {
+  }, stat('Códigos registrados', d.registered?.length, 'box', 'mint', () => c.goTab('codes')), stat('Almacenes', d.warehouses?.length, 'store', 'sky', () => c.goTab('stock', {
     warehouse: ''
-  })), stat('Movimientos', stats.movements ?? d.movements?.length, 'move', 'lilac', () => c.goTab('moves', {
+  })), stat('Movimientos', d.movements?.length, 'move', 'lilac', () => c.goTab('moves', {
     warehouse: ''
-  })), stat('Vencen en 90 días', stats.nearExpiry, 'calendar', 'peach', () => c.goTab('lots', {
+  })), stat('Vencen en 90 días', soon, 'calendar', 'peach', () => c.goTab('lots', {
     filter: 'soon',
     warehouse: ''
   }))), el('div', {
