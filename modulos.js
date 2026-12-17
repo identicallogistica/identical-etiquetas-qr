@@ -555,7 +555,8 @@ function kardexIndex(data) {
   if (kardexIndexes.has(data)) return kardexIndexes.get(data);
   const products = new Map(),
     byCodeLots = new Map(),
-    byCodeStock = new Map();
+    byCodeStock = new Map(),
+    byCodeMovements = new Map();
   for (const row of [...(data.products || []), ...(data.registered || []), ...(data.stock || []), ...(data.lots || [])]) {
     const k = clean(row.code);
     if (k && !products.has(k)) products.set(k, {
@@ -572,6 +573,7 @@ function kardexIndex(data) {
   };
   for (const lot of data.lots || []) group(byCodeLots, lot);
   for (const entry of data.stock || []) group(byCodeStock, entry);
+  for (const movement of data.movements || []) group(byCodeMovements, movement);
   const lookup = [...products.values()].map(p => {
     const lots = byCodeLots.get(clean(p.code)) || [];
     return {
@@ -584,6 +586,7 @@ function kardexIndex(data) {
     products,
     byCodeLots,
     byCodeStock,
+    byCodeMovements,
     lookup,
     latest
   };
@@ -642,6 +645,22 @@ function lotActions(c, row) {
   };
   return actionBar(btn('Salida', 'up', () => c.qr('salida', params), 'ix-small'), btn('Traslado', 'move', () => c.qr('traslado', params), 'ix-small'));
 }
+function quickStockMessage(movements, warehouse, balance) {
+  if (Math.abs(balance) > 1e-9) return '';
+
+  let hasInput = false, hasOutput = false;
+  for (const movement of movements) {
+    if (!(Number(movement.quantity) > 0)) continue;
+    const input = movement.kind === 'ingreso';
+    const transfer = !input && (movement.kind === 'traslado' || clean(movement.reason) === 'traslado');
+    if (input && inWarehouse(warehouse, movement.destination || movement.warehouse)) hasInput = true;
+    if (transfer && warehouse && inWarehouse(warehouse, movement.destination)) hasInput = true;
+    if (!input && (!transfer || warehouse) && inWarehouse(warehouse, movement.origin || movement.warehouse)) hasOutput = true;
+    if (hasInput && hasOutput) return 'Producto sin stock';
+  }
+  return hasInput ? '' : 'Producto aún no registrado';
+}
+
 function quickResult(c, index, product) {
   const {
       s
@@ -656,6 +675,7 @@ function quickResult(c, index, product) {
   const lots = allLots.filter(l => inWarehouse(s.warehouse, l.warehouse) && Number(l.balance) > 0).sort((a, b) => String(a.exp || '9999').localeCompare(String(b.exp || '9999')) || numberSort(a.location, b.location));
   const balance = entries.reduce((n, r) => n + (Number(r.balance) || 0), 0);
   const nearest = nextExpiration(lots);
+  const stockMessage = lots.length ? '' : quickStockMessage(index.byCodeMovements.get(key) || [], s.warehouse, balance);
   const params = {
     code: product.code,
     warehouse: s.warehouse
@@ -691,7 +711,7 @@ function quickResult(c, index, product) {
     cell: r => lotActions(c, r)
   }], lots.slice(0, 4), '') : el('p', {
     class: 'ix-empty-inline'
-  }, 'Sin lotes con saldo en este almacén.'), lots.length > 4 ? btn('Ver los ' + fmt(lots.length) + ' lotes', 'next', () => c.goTab('lots', {
+  }, stockMessage ? el('strong', {}, stockMessage) : 'Sin lotes con saldo en este almacén.'), lots.length > 4 ? btn('Ver los ' + fmt(lots.length) + ' lotes', 'next', () => c.goTab('lots', {
     query: String(product.code)
   }), 'ix-text') : null);
 }
