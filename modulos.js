@@ -573,7 +573,6 @@ function kardexIndex(data) {
   };
   for (const lot of data.lots || []) group(byCodeLots, lot);
   for (const entry of data.stock || []) group(byCodeStock, entry);
-  for (const movement of data.movements || []) group(byCodeMovements, movement);
   const lookup = [...products.values()].map(p => {
     const lots = byCodeLots.get(clean(p.code)) || [];
     return {
@@ -582,6 +581,7 @@ function kardexIndex(data) {
     };
   });
   const latest = [...(data.movements || [])].sort((a, b) => String(b.dateTime || b.date || '').localeCompare(String(a.dateTime || a.date || '')) || Number(b.row || 0) - Number(a.row || 0));
+  for (const movement of latest) group(byCodeMovements, movement);
   const index = {
     products,
     byCodeLots,
@@ -645,6 +645,12 @@ function lotActions(c, row) {
   };
   return actionBar(btn('Salida', 'up', () => c.qr('salida', params), 'ix-small'), btn('Traslado', 'move', () => c.qr('traslado', params), 'ix-small'));
 }
+const outOfStockMessage = 'Producto sin stock';
+
+function isStockTransfer(movement) {
+  return movement.kind !== 'ingreso' && (movement.kind === 'traslado' || clean(movement.reason) === 'traslado');
+}
+
 function quickStockMessage(movements, warehouse, balance) {
   if (Math.abs(balance) > 1e-9) return '';
 
@@ -652,13 +658,31 @@ function quickStockMessage(movements, warehouse, balance) {
   for (const movement of movements) {
     if (!(Number(movement.quantity) > 0)) continue;
     const input = movement.kind === 'ingreso';
-    const transfer = !input && (movement.kind === 'traslado' || clean(movement.reason) === 'traslado');
+    const transfer = isStockTransfer(movement);
     if (input && inWarehouse(warehouse, movement.destination || movement.warehouse)) hasInput = true;
     if (transfer && warehouse && inWarehouse(warehouse, movement.destination)) hasInput = true;
     if (!input && (!transfer || warehouse) && inWarehouse(warehouse, movement.origin || movement.warehouse)) hasOutput = true;
-    if (hasInput && hasOutput) return 'Producto sin stock';
+    if (hasInput && hasOutput) return outOfStockMessage;
   }
   return hasInput ? '' : 'Producto aún no registrado';
+}
+
+function latestStockLocation(movements, warehouse) {
+  const matches = (site, location) => site && inWarehouse(warehouse, site) &&
+    location && !/^[\s.·…–—-]+$/.test(location);
+  for (const movement of movements) {
+    if (!(Number(movement.quantity) > 0)) continue;
+    if (isStockTransfer(movement)) {
+      const destinationLocation = String(movement.destinationLocation ?? '').trim();
+      if (matches(movement.destination, destinationLocation)) {
+        return {warehouse: movement.destination, location: destinationLocation};
+      }
+    }
+    const site = (movement.kind === 'ingreso' ? movement.destination : movement.origin) || movement.warehouse;
+    const location = String(movement.location ?? '').trim();
+    if (matches(site, location)) return {warehouse: site, location};
+  }
+  return null;
 }
 
 function quickResult(c, index, product) {
@@ -675,11 +699,21 @@ function quickResult(c, index, product) {
   const lots = allLots.filter(l => inWarehouse(s.warehouse, l.warehouse) && Number(l.balance) > 0).sort((a, b) => String(a.exp || '9999').localeCompare(String(b.exp || '9999')) || numberSort(a.location, b.location));
   const balance = entries.reduce((n, r) => n + (Number(r.balance) || 0), 0);
   const nearest = nextExpiration(lots);
-  const stockMessage = lots.length ? '' : quickStockMessage(index.byCodeMovements.get(key) || [], s.warehouse, balance);
+  const movements = index.byCodeMovements.get(key) || [];
+  const stockMessage = lots.length ? '' : quickStockMessage(movements, s.warehouse, balance);
+  const lastLocation = stockMessage === outOfStockMessage ? latestStockLocation(movements, s.warehouse) : null;
+  const locationLabel = lastLocation ? 'Última ubicación' : 'Ubicación';
+  const locationText = lastLocation
+    ? [lastLocation.location, s.warehouse ? '' : warehouseName(s.data, lastLocation.warehouse)].filter(Boolean).join(' · ')
+    : unique(lots.map(l => l.location)).join(' · ') || '—';
   const params = {
     code: product.code,
     warehouse: s.warehouse
   };
+  // El formulario de ingreso tiene Almacén Principal como único destino.
+  const entryParams = lastLocation && /^(almacen )?principal$/.test(clean(lastLocation.warehouse))
+    ? {...params, warehouse: params.warehouse || lastLocation.warehouse, location: lastLocation.location}
+    : params;
   return el('div', {
     class: 'ix-quick-result'
   }, el('div', {
@@ -688,7 +722,7 @@ function quickResult(c, index, product) {
     class: 'ix-quick-icon'
   }, icon('box')), el('div', {}, codeTag(product.code), el('h3', {}, textValue(product.description)))), el('dl', {
     class: 'ix-kv-inline'
-  }, el('div', {}, el('dt', {}, 'Stock'), el('dd', {}, fmt(balance) + ' ' + (product.unit || ''))), el('div', {}, el('dt', {}, 'Ubicación'), el('dd', {}, unique(lots.map(l => l.location)).join(' · ') || '—')), el('div', {}, el('dt', {}, 'Primer vencimiento'), el('dd', {}, dateLabel(nearest)))), actionBar(btn('Registrar ingreso', 'down', () => c.qr('ingreso', params), 'ix-small ix-primary'), btn('Registrar salida', 'up', () => c.qr('salida', params), 'ix-small'), btn('Trasladar', 'move', () => c.qr('traslado', params), 'ix-small'), btn('Ver lotes', 'layers', () => c.goTab('lots', {
+  }, el('div', {}, el('dt', {}, 'Stock'), el('dd', {}, fmt(balance) + ' ' + (product.unit || ''))), el('div', {}, el('dt', {}, locationLabel), el('dd', {}, locationText)), el('div', {}, el('dt', {}, 'Primer vencimiento'), el('dd', {}, dateLabel(nearest)))), actionBar(btn('Registrar ingreso', 'down', () => c.qr('ingreso', entryParams), 'ix-small ix-primary'), btn('Registrar salida', 'up', () => c.qr('salida', params), 'ix-small'), btn('Trasladar', 'move', () => c.qr('traslado', params), 'ix-small'), btn('Ver lotes', 'layers', () => c.goTab('lots', {
     query: String(product.code)
   }), 'ix-small')), detail?.pending > 0 ? lineNotice('Movimientos con lote u origen pendiente para este código: ' + fmt(detail.pending) + '.', 'warning') : null, lots.length ? makeTable([{
     label: 'Almacén',
